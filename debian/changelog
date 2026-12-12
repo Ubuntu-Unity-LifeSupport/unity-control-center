@@ -1,3 +1,19 @@
+unity-control-center (15.04.0+23.04.20230220-0ubuntu13+unity5) resolute; urgency=medium
+
+  * sound panel: re-sync the bundled libgnome-volume-control with upstream
+    0a4eda0, the revision GNOME in 26.04 uses, instead of carrying
+    backports (UNITY-20261212-013). Devices for Bluetooth card ports that
+    arrive in a later update are now shown. Carried on top: no active
+    input or output signal for a stream without a device, and the volume
+    slider ranges as PulseAudio constants.
+  * The "System Sounds" row and the panel's PulseAudio client now use
+    upstream's icon names instead of "unity-sound-panel".
+  * A Bluetooth sink without ports on a card without ports is no longer
+    shown as a device (upstream behaviour; the +unity3 change for it is
+    dropped).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sat, 12 Dec 2026 15:03:34 +0000
+
 unity-control-center (15.04.0+23.04.20230220-0ubuntu13+unity4) resolute; urgency=medium
 
   * sound panel: hold a reference to the input stream the level meter
