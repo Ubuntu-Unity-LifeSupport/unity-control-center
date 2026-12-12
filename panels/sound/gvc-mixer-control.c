@@ -355,10 +355,11 @@ gvc_mixer_control_set_default_source (GvcMixerControl *control,
 
         /* source change successful, update the UI. */
         input = gvc_mixer_control_lookup_device_from_stream (control, stream);
-        g_signal_emit (G_OBJECT (control),
-                       signals[ACTIVE_INPUT_UPDATE],
-                       0,
-                       gvc_mixer_ui_device_get_id (input));
+        if (input != NULL)
+                g_signal_emit (G_OBJECT (control),
+                               signals[ACTIVE_INPUT_UPDATE],
+                               0,
+                               gvc_mixer_ui_device_get_id (input));
 
         return TRUE;
 }
@@ -628,17 +629,19 @@ gvc_mixer_control_change_output (GvcMixerControl *control,
                          gvc_mixer_stream_get_description (stream));
                 if (gvc_mixer_control_set_default_sink (control, stream)) {
                         output = gvc_mixer_control_lookup_device_from_stream (control, stream);
-                        g_signal_emit (G_OBJECT (control),
-                                       signals[ACTIVE_OUTPUT_UPDATE],
-                                       0,
-                                       gvc_mixer_ui_device_get_id (output));
-                } else {
+                        if (output != NULL)
+                                g_signal_emit (G_OBJECT (control),
+                                               signals[ACTIVE_OUTPUT_UPDATE],
+                                               0,
+                                               gvc_mixer_ui_device_get_id (output));
+                } else if (default_stream != NULL) {
                         /* If the move failed for some reason reset the UI. */
                         output = gvc_mixer_control_lookup_device_from_stream (control, default_stream);
-                        g_signal_emit (G_OBJECT (control),
-                                       signals[ACTIVE_OUTPUT_UPDATE],
-                                       0,
-                                       gvc_mixer_ui_device_get_id (output));
+                        if (output != NULL)
+                                g_signal_emit (G_OBJECT (control),
+                                               signals[ACTIVE_OUTPUT_UPDATE],
+                                               0,
+                                               gvc_mixer_ui_device_get_id (output));
                 }
         }
 }
@@ -925,14 +928,11 @@ on_default_source_port_notify (GObject        *object,
         input = gvc_mixer_control_lookup_device_from_stream (control,
                                                              GVC_MIXER_STREAM (object));
 
-        g_debug ("on_default_source_port_notify - moved to port '%s' which SHOULD ?? correspond to output '%s'",
-                 port,
-                 gvc_mixer_ui_device_get_description (input));
-
-        g_signal_emit (G_OBJECT (control),
-                       signals[ACTIVE_INPUT_UPDATE],
-                       0,
-                       gvc_mixer_ui_device_get_id (input));
+        if (input != NULL)
+                g_signal_emit (G_OBJECT (control),
+                               signals[ACTIVE_INPUT_UPDATE],
+                               0,
+                               gvc_mixer_ui_device_get_id (input));
 
         g_free (port);
 }
@@ -1341,8 +1341,13 @@ sync_devices (GvcMixerControl *control,
         stream_ports = gvc_mixer_stream_get_ports (stream);
 
         if (stream_ports == NULL && is_bluetooth) {
-                clear_stream_from_devices (control, stream);
-                return;
+                GvcMixerCard *card = gvc_mixer_control_lookup_card_id (control,
+                                                                       gvc_mixer_stream_get_card_index (stream));
+
+                if (card == NULL || gvc_mixer_card_get_ports (card) != NULL) {
+                        clear_stream_from_devices (control, stream);
+                        return;
+                }
         }
 
         /* The UI device of a portless stream is made only once. */
