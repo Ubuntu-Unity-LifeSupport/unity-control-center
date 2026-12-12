@@ -34,6 +34,10 @@
 #include <pulse/glib-mainloop.h>
 #include <pulse/ext-stream-restore.h>
 
+#ifdef HAVE_ALSA
+#include <alsa/asoundlib.h>
+#endif /* HAVE_ALSA */
+
 #include "gvc-mixer-control.h"
 #include "gvc-mixer-sink.h"
 #include "gvc-mixer-source.h"
@@ -46,20 +50,21 @@
 #include "gvc-mixer-control-private.h"
 #include "gvc-mixer-ui-device.h"
 
-#define GVC_MIXER_CONTROL_GET_PRIVATE(o) (G_TYPE_INSTANCE_GET_PRIVATE ((o), GVC_TYPE_MIXER_CONTROL, GvcMixerControlPrivate))
-
 #define RECONNECT_DELAY 5
 
 enum {
         PROP_0,
-        PROP_NAME
+        PROP_NAME,
+        N_PROPS
 };
+static GParamSpec *obj_props[N_PROPS] = { NULL, };
 
 struct GvcMixerControlPrivate
 {
         pa_glib_mainloop *pa_mainloop;
         pa_mainloop_api  *pa_api;
         pa_context       *pa_context;
+        guint             server_protocol_version;
         int               n_outstanding;
         guint             reconnect_id;
         char             *name;
@@ -97,6 +102,18 @@ struct GvcMixerControlPrivate
          * device the user wishes to use. */
         guint            profile_swapping_device_id;
 
+#ifdef HAVE_ALSA
+        int      headset_card;
+        gboolean has_headsetmic;
+        gboolean has_headphonemic;
+        gboolean headset_plugged_in;
+        char    *headphones_name;
+        char    *headsetmic_name;
+        char    *headphonemic_name;
+        char    *internalspk_name;
+        char    *internalmic_name;
+#endif /* HAVE_ALSA */
+
         GvcMixerControlState state;
 };
 
@@ -104,6 +121,7 @@ enum {
         STATE_CHANGED,
         STREAM_ADDED,
         STREAM_REMOVED,
+        STREAM_CHANGED,
         CARD_ADDED,
         CARD_REMOVED,
         DEFAULT_SINK_CHANGED,
@@ -114,16 +132,15 @@ enum {
         INPUT_ADDED,
         OUTPUT_REMOVED,
         INPUT_REMOVED,
+        AUDIO_DEVICE_SELECTION_NEEDED,
         LAST_SIGNAL
 };
 
 static guint signals [LAST_SIGNAL] = { 0, };
 
-static void     gvc_mixer_control_class_init (GvcMixerControlClass *klass);
-static void     gvc_mixer_control_init       (GvcMixerControl      *mixer_control);
 static void     gvc_mixer_control_finalize   (GObject              *object);
 
-G_DEFINE_TYPE (GvcMixerControl, gvc_mixer_control, G_TYPE_OBJECT)
+G_DEFINE_TYPE_WITH_PRIVATE (GvcMixerControl, gvc_mixer_control, G_TYPE_OBJECT)
 
 pa_context *
 gvc_mixer_control_get_pa_context (GvcMixerControl *control)
@@ -134,7 +151,6 @@ gvc_mixer_control_get_pa_context (GvcMixerControl *control)
 
 /**
  * gvc_mixer_control_get_event_sink_input:
- *
  * @control:
  *
  * Returns: (transfer none):
@@ -215,6 +231,7 @@ gvc_mixer_control_stream_restore_source_cb (pa_context *c,
  * gvc_mixer_control_lookup_device_from_stream:
  * @control:
  * @stream:
+ *
  * Returns: (transfer none): a #GvcUIDevice or %NULL
  */
 GvcMixerUIDevice *
@@ -222,9 +239,11 @@ gvc_mixer_control_lookup_device_from_stream (GvcMixerControl *control,
                                              GvcMixerStream *stream)
 {
         GList                   *devices, *d;
-        gboolean                 is_network_stream;
         const GList             *ports;
         GvcMixerUIDevice        *ret;
+
+        g_return_val_if_fail (GVC_IS_MIXER_CONTROL (control), NULL);
+        g_return_val_if_fail (GVC_IS_MIXER_STREAM (stream), NULL);
 
         if (GVC_IS_MIXER_SOURCE (stream))
                devices = g_hash_table_get_values (control->priv->ui_inputs);
@@ -233,44 +252,43 @@ gvc_mixer_control_lookup_device_from_stream (GvcMixerControl *control,
 
         ret = NULL;
         ports = gvc_mixer_stream_get_ports (stream);
-        is_network_stream = (ports == NULL);
 
         for (d = devices; d != NULL; d = d->next) {
                 GvcMixerUIDevice *device = d->data;
-                gint stream_id = G_MAXINT;
+                guint stream_id = G_MAXUINT;
+                const GvcMixerStreamPort *port;
 
                 g_object_get (G_OBJECT (device),
                              "stream-id", &stream_id,
                               NULL);
 
-                if (is_network_stream &&
-                    stream_id == gvc_mixer_stream_get_id (stream)) {
-                        g_debug ("lookup device from stream - %s - it is a network_stream ",
+                if (stream_id != gvc_mixer_stream_get_id (stream))
+                        continue;
+
+                if (ports == NULL) {
+                        g_debug ("lookup-device-from-stream - %s - is portless ",
                                  gvc_mixer_ui_device_get_description (device));
                         ret = device;
                         break;
-                } else if (!is_network_stream) {
-                        const GvcMixerStreamPort *port;
-                        port = gvc_mixer_stream_get_port (stream);
+                }
 
-                        if (port != NULL &&
-                            stream_id == gvc_mixer_stream_get_id (stream) &&
-                            g_strcmp0 (gvc_mixer_ui_device_get_port (device),
-                                       port->port) == 0) {
-                                g_debug ("lookup-device-from-stream found device: device description '%s', device port = '%s', device stream id %i AND stream port = '%s' stream id '%u' and stream description '%s'",
-                                         gvc_mixer_ui_device_get_description (device),
-                                         gvc_mixer_ui_device_get_port (device),
-                                         stream_id,
-                                         port->port,
-                                         gvc_mixer_stream_get_id (stream),
-                                         gvc_mixer_stream_get_description (stream));
-                                ret = device;
-                                break;
-                        }
+                port = gvc_mixer_stream_get_port (stream);
+                if (g_strcmp0 (gvc_mixer_ui_device_get_port (device), port->port) == 0) {
+                        g_debug ("lookup-device-from-stream found device: device description '%s', device port = '%s', device stream id %i AND stream port = '%s' stream id '%u' and stream description '%s'",
+                                 gvc_mixer_ui_device_get_description (device),
+                                 gvc_mixer_ui_device_get_port (device),
+                                 stream_id,
+                                 port->port,
+                                 gvc_mixer_stream_get_id (stream),
+                                 gvc_mixer_stream_get_description (stream));
+                        ret = device;
+                        break;
+
                 }
         }
 
-        g_debug ("gvc_mixer_control_lookup_device_from_stream - Could not find a device for stream '%s'",gvc_mixer_stream_get_description (stream));
+        if (!ret)
+                g_debug ("lookup-device-from-stream - Could not find a device for stream '%s'", gvc_mixer_stream_get_description (stream));
 
         g_list_free (devices);
 
@@ -321,7 +339,6 @@ gboolean
 gvc_mixer_control_set_default_source (GvcMixerControl *control,
                                       GvcMixerStream  *stream)
 {
-        GvcMixerUIDevice* input;
         pa_operation *o;
 
         g_return_val_if_fail (GVC_IS_MIXER_CONTROL (control), FALSE);
@@ -353,20 +370,11 @@ gvc_mixer_control_set_default_source (GvcMixerControl *control,
 
         pa_operation_unref (o);
 
-        /* source change successful, update the UI. */
-        input = gvc_mixer_control_lookup_device_from_stream (control, stream);
-        if (input != NULL)
-                g_signal_emit (G_OBJECT (control),
-                               signals[ACTIVE_INPUT_UPDATE],
-                               0,
-                               gvc_mixer_ui_device_get_id (input));
-
         return TRUE;
 }
 
 /**
  * gvc_mixer_control_get_default_sink:
- *
  * @control:
  *
  * Returns: (transfer none):
@@ -390,7 +398,6 @@ gvc_mixer_control_get_default_sink (GvcMixerControl *control)
 
 /**
  * gvc_mixer_control_get_default_source:
- *
  * @control:
  *
  * Returns: (transfer none):
@@ -422,7 +429,6 @@ gvc_mixer_control_lookup_id (GHashTable *hash_table,
 
 /**
  * gvc_mixer_control_lookup_stream_id:
- *
  * @control:
  * @id:
  *
@@ -439,7 +445,6 @@ gvc_mixer_control_lookup_stream_id (GvcMixerControl *control,
 
 /**
  * gvc_mixer_control_lookup_card_id:
- *
  * @control:
  * @id:
  *
@@ -458,6 +463,7 @@ gvc_mixer_control_lookup_card_id (GvcMixerControl *control,
  * gvc_mixer_control_lookup_output_id:
  * @control:
  * @id:
+ *
  * Returns: (transfer none):
  */
 GvcMixerUIDevice *
@@ -473,6 +479,7 @@ gvc_mixer_control_lookup_output_id (GvcMixerControl *control,
  * gvc_mixer_control_lookup_input_id:
  * @control:
  * @id:
+ *
  * Returns: (transfer none):
  */
 GvcMixerUIDevice *
@@ -488,6 +495,7 @@ gvc_mixer_control_lookup_input_id (GvcMixerControl *control,
  * gvc_mixer_control_get_stream_from_device:
  * @control:
  * @device:
+ *
  * Returns: (transfer none):
  */
 GvcMixerStream *
@@ -512,9 +520,10 @@ gvc_mixer_control_get_stream_from_device (GvcMixerControl *control,
  * gvc_mixer_control_change_profile_on_selected_device:
  * @control:
  * @device:
- * @profile: Can be null if any profile present on this port is okay
+ * @profile: (allow-none): Can be %NULL if any profile present on this port is okay
+ *
  * Returns: This method will attempt to swap the profile on the card of
- * the device with given profile name.  If successfull it will set the
+ * the device with given profile name.  If successful it will set the
  * preferred profile on that device so as we know the next time the user
  * moves to that device it should have this profile active.
  */
@@ -526,6 +535,9 @@ gvc_mixer_control_change_profile_on_selected_device (GvcMixerControl  *control,
         const gchar         *best_profile;
         GvcMixerCardProfile *current_profile;
         GvcMixerCard        *card;
+
+        g_return_val_if_fail (GVC_IS_MIXER_CONTROL (control), FALSE);
+        g_return_val_if_fail (GVC_IS_MIXER_UI_DEVICE (device), FALSE);
 
         g_object_get (G_OBJECT (device), "card", &card, NULL);
         current_profile = gvc_mixer_card_get_profile (card);
@@ -563,7 +575,7 @@ gvc_mixer_control_change_profile_on_selected_device (GvcMixerControl  *control,
  * - Firstly it queries the stream from the device.
  *   - It assumes that if the stream is null that it cannot be a bluetooth or network stream (they never show unless they have valid sinks and sources)
  *   In the scenario of a NULL stream on the device
- *        - It fetches the device's preferred profile or if NUll the profile with the highest priority on that device.
+ *        - It fetches the device's preferred profile or if NULL the profile with the highest priority on that device.
  *        - It then caches this device in control->priv->cached_desired_output_id so that when the update_sink triggered
  *          from when we attempt to change profile we will know exactly what device to highlight on that stream.
  *        - It attempts to swap the profile on the card from that device and returns.
@@ -581,6 +593,9 @@ gvc_mixer_control_change_output (GvcMixerControl *control,
         const GvcMixerStreamPort *active_port;
         const gchar              *output_port;
 
+        g_return_if_fail (GVC_IS_MIXER_CONTROL (control));
+        g_return_if_fail (GVC_IS_MIXER_UI_DEVICE (output));
+
         g_debug ("control change output");
 
         stream = gvc_mixer_control_get_stream_from_device (control, output);
@@ -590,17 +605,9 @@ gvc_mixer_control_change_output (GvcMixerControl *control,
                 return;
         }
 
-        /* Handle a network sink as a portless or cardless device */
         if (!gvc_mixer_ui_device_has_ports (output)) {
                 g_debug ("Did we try to move to a software/bluetooth sink ?");
-                if (gvc_mixer_control_set_default_sink (control, stream)) {
-                        /* sink change was successful,  update the UI.*/
-                        g_signal_emit (G_OBJECT (control),
-                                       signals[ACTIVE_OUTPUT_UPDATE],
-                                       0,
-                                       gvc_mixer_ui_device_get_id (output));
-                }
-                else {
+                if (!gvc_mixer_control_set_default_sink (control, stream)) {
                         g_warning ("Failed to set default sink with stream from output %s",
                                    gvc_mixer_ui_device_get_description (output));
                 }
@@ -610,8 +617,7 @@ gvc_mixer_control_change_output (GvcMixerControl *control,
         active_port = gvc_mixer_stream_get_port (stream);
         output_port = gvc_mixer_ui_device_get_port (output);
         /* First ensure the correct port is active on the sink */
-        if (active_port == NULL ||
-            g_strcmp0 (active_port->port, output_port) != 0) {
+        if (g_strcmp0 (active_port->port, output_port) != 0) {
                 g_debug ("Port change, switch to = %s", output_port);
                 if (gvc_mixer_stream_change_port (stream, output_port) == FALSE) {
                         g_warning ("Could not change port !");
@@ -623,25 +629,11 @@ gvc_mixer_control_change_output (GvcMixerControl *control,
 
         /* Finally if we are not on the correct stream, swap over. */
         if (stream != default_stream) {
-                GvcMixerUIDevice* output;
-
                 g_debug ("Attempting to swap over to stream %s ",
                          gvc_mixer_stream_get_description (stream));
-                if (gvc_mixer_control_set_default_sink (control, stream)) {
-                        output = gvc_mixer_control_lookup_device_from_stream (control, stream);
-                        if (output != NULL)
-                                g_signal_emit (G_OBJECT (control),
-                                               signals[ACTIVE_OUTPUT_UPDATE],
-                                               0,
-                                               gvc_mixer_ui_device_get_id (output));
-                } else if (default_stream != NULL) {
-                        /* If the move failed for some reason reset the UI. */
-                        output = gvc_mixer_control_lookup_device_from_stream (control, default_stream);
-                        if (output != NULL)
-                                g_signal_emit (G_OBJECT (control),
-                                               signals[ACTIVE_OUTPUT_UPDATE],
-                                               0,
-                                               gvc_mixer_ui_device_get_id (output));
+                if (!gvc_mixer_control_set_default_sink (control, stream)) {
+                        g_warning ("Failed to set default sink from output %s",
+                                   gvc_mixer_ui_device_get_description (output));
                 }
         }
 }
@@ -655,7 +647,7 @@ gvc_mixer_control_change_output (GvcMixerControl *control,
  * - Firstly it queries the stream from the device.
  *   - It assumes that if the stream is null that it cannot be a bluetooth or network stream (they never show unless they have valid sinks and sources)
  *   In the scenario of a NULL stream on the device
- *        - It fetches the device's preferred profile or if NUll the profile with the highest priority on that device.
+ *        - It fetches the device's preferred profile or if NULL the profile with the highest priority on that device.
  *        - It then caches this device in control->priv->cached_desired_input_id so that when the update_source triggered
  *          from when we attempt to change profile we will know exactly what device to highlight on that stream.
  *        - It attempts to swap the profile on the card from that device and returns.
@@ -673,6 +665,9 @@ gvc_mixer_control_change_input (GvcMixerControl *control,
         const GvcMixerStreamPort *active_port;
         const gchar              *input_port;
 
+        g_return_if_fail (GVC_IS_MIXER_CONTROL (control));
+        g_return_if_fail (GVC_IS_MIXER_UI_DEVICE (input));
+
         stream = gvc_mixer_control_get_stream_from_device (control, input);
         if (stream == NULL) {
                 gvc_mixer_control_change_profile_on_selected_device (control,
@@ -680,7 +675,6 @@ gvc_mixer_control_change_input (GvcMixerControl *control,
                 return;
         }
 
-        /* Handle a network sink as a portless/cardless device */
         if (!gvc_mixer_ui_device_has_ports (input)) {
                 g_debug ("Did we try to move to a software/bluetooth source ?");
                 if (! gvc_mixer_control_set_default_source (control, stream)) {
@@ -693,8 +687,7 @@ gvc_mixer_control_change_input (GvcMixerControl *control,
         active_port = gvc_mixer_stream_get_port (stream);
         input_port = gvc_mixer_ui_device_get_port (input);
         /* First ensure the correct port is active on the sink */
-        if (active_port == NULL ||
-            g_strcmp0 (active_port->port, input_port) != 0) {
+        if (g_strcmp0 (active_port->port, input_port) != 0) {
                 g_debug ("Port change, switch to = %s", input_port);
                 if (gvc_mixer_stream_change_port (stream, input_port) == FALSE) {
                         g_warning ("Could not change port!");
@@ -708,7 +701,10 @@ gvc_mixer_control_change_input (GvcMixerControl *control,
         if (stream != default_stream) {
                 g_debug ("change-input - attempting to swap over to stream %s",
                          gvc_mixer_stream_get_description (stream));
-                gvc_mixer_control_set_default_source (control, stream);
+                if (!gvc_mixer_control_set_default_source (control, stream)) {
+                        g_warning ("Failed to set default source from input %s",
+                                   gvc_mixer_ui_device_get_description (input));
+                }
         }
 }
 
@@ -755,7 +751,6 @@ gvc_card_collate (GvcMixerCard *a,
 
 /**
  * gvc_mixer_control_get_cards:
- *
  * @control:
  *
  * Returns: (transfer container) (element-type Gvc.MixerCard):
@@ -792,7 +787,6 @@ gvc_stream_collate (GvcMixerStream *a,
 
 /**
  * gvc_mixer_control_get_streams:
- *
  * @control:
  *
  * Returns: (transfer container) (element-type Gvc.MixerStream):
@@ -813,7 +807,6 @@ gvc_mixer_control_get_streams (GvcMixerControl *control)
 
 /**
  * gvc_mixer_control_get_sinks:
- *
  * @control:
  *
  * Returns: (transfer container) (element-type Gvc.MixerSink):
@@ -834,7 +827,6 @@ gvc_mixer_control_get_sinks (GvcMixerControl *control)
 
 /**
  * gvc_mixer_control_get_sources:
- *
  * @control:
  *
  * Returns: (transfer container) (element-type Gvc.MixerSource):
@@ -855,7 +847,6 @@ gvc_mixer_control_get_sources (GvcMixerControl *control)
 
 /**
  * gvc_mixer_control_get_sink_inputs:
- *
  * @control:
  *
  * Returns: (transfer container) (element-type Gvc.MixerSinkInput):
@@ -876,7 +867,6 @@ gvc_mixer_control_get_sink_inputs (GvcMixerControl *control)
 
 /**
  * gvc_mixer_control_get_source_outputs:
- *
  * @control:
  *
  * Returns: (transfer container) (element-type Gvc.MixerSourceOutput):
@@ -911,7 +901,7 @@ dec_outstanding (GvcMixerControl *control)
 GvcMixerControlState
 gvc_mixer_control_get_state (GvcMixerControl *control)
 {
-        g_return_val_if_fail (GVC_IS_MIXER_CONTROL (control), FALSE);
+        g_return_val_if_fail (GVC_IS_MIXER_CONTROL (control), GVC_STATE_CLOSED);
 
         return control->priv->state;
 }
@@ -928,11 +918,14 @@ on_default_source_port_notify (GObject        *object,
         input = gvc_mixer_control_lookup_device_from_stream (control,
                                                              GVC_MIXER_STREAM (object));
 
-        if (input != NULL)
-                g_signal_emit (G_OBJECT (control),
-                               signals[ACTIVE_INPUT_UPDATE],
-                               0,
-                               gvc_mixer_ui_device_get_id (input));
+        g_debug ("on_default_source_port_notify - moved to port '%s' which SHOULD ?? correspond to output '%s'",
+                 port,
+                 gvc_mixer_ui_device_get_description (input));
+
+        g_signal_emit (G_OBJECT (control),
+                       signals[ACTIVE_INPUT_UPDATE],
+                       0,
+                       gvc_mixer_ui_device_get_id (input));
 
         g_free (port);
 }
@@ -945,6 +938,13 @@ _set_default_source (GvcMixerControl *control,
         guint new_id;
 
         if (stream == NULL) {
+                if (!control->priv->default_source_is_set)
+                        return;
+
+                g_signal_handlers_disconnect_by_func (gvc_mixer_control_get_default_source (control),
+                                                      on_default_source_port_notify,
+                                                      control);
+
                 control->priv->default_source_id = 0;
                 control->priv->default_source_is_set = FALSE;
                 g_signal_emit (control,
@@ -958,12 +958,6 @@ _set_default_source (GvcMixerControl *control,
 
         if (control->priv->default_source_id != new_id) {
                 GvcMixerUIDevice *input;
-                control->priv->default_source_id = new_id;
-                control->priv->default_source_is_set = TRUE;
-                g_signal_emit (control,
-                               signals[DEFAULT_SOURCE_CHANGED],
-                               0,
-                               new_id);
 
                 if (control->priv->default_source_is_set) {
                         g_signal_handlers_disconnect_by_func (gvc_mixer_control_get_default_source (control),
@@ -976,13 +970,22 @@ _set_default_source (GvcMixerControl *control,
                                   G_CALLBACK (on_default_source_port_notify),
                                   control);
 
-                input = gvc_mixer_control_lookup_device_from_stream (control, stream);
+                control->priv->default_source_id = new_id;
+                control->priv->default_source_is_set = TRUE;
+                g_signal_emit (control,
+                               signals[DEFAULT_SOURCE_CHANGED],
+                               0,
+                               new_id);
 
-                if (input != NULL)
+                input = gvc_mixer_control_lookup_device_from_stream (control, stream);
+                if (input) {
                         g_signal_emit (G_OBJECT (control),
                                        signals[ACTIVE_INPUT_UPDATE],
                                        0,
                                        gvc_mixer_ui_device_get_id (input));
+                } else {
+                        g_warning ("Can't find input for stream-id %d",new_id);
+                }
         }
 }
 
@@ -1021,6 +1024,11 @@ _set_default_sink (GvcMixerControl *control,
                  * sink if it's already unset */
                 if (control->priv->default_sink_is_set == FALSE)
                         return;
+
+                g_signal_handlers_disconnect_by_func (gvc_mixer_control_get_default_sink (control),
+                                                      on_default_sink_port_notify,
+                                                      control);
+
                 control->priv->default_sink_id = 0;
                 control->priv->default_sink_is_set = FALSE;
                 g_signal_emit (control,
@@ -1057,11 +1065,10 @@ _set_default_sink (GvcMixerControl *control,
 
                 g_debug ("active_sink change");
 
-                if (output != NULL)
-                        g_signal_emit (G_OBJECT (control),
-                                       signals[ACTIVE_OUTPUT_UPDATE],
-                                       0,
-                                       gvc_mixer_ui_device_get_id (output));
+                g_signal_emit (G_OBJECT (control),
+                               signals[ACTIVE_OUTPUT_UPDATE],
+                               0,
+                               gvc_mixer_ui_device_get_id (output));
         }
 }
 
@@ -1182,6 +1189,13 @@ remove_stream (GvcMixerControl *control,
         g_object_unref (stream);
 }
 
+/**
+ * add_stream: (skip)
+ * @control: The control to add the stream to
+ * @stream:(transfer full): The stream to add
+ *
+ * Add a stream to the hash table of all known streams
+ */
 static void
 add_stream (GvcMixerControl *control,
             GvcMixerStream  *stream)
@@ -1207,7 +1221,7 @@ match_stream_with_devices (GvcMixerControl    *control,
                            GvcMixerStream     *stream,
                            gboolean            is_bluetooth)
 {
-        GList                   *devices, *d;
+        g_autoptr (GList)        devices = NULL;
         guint                    stream_card_id;
         guint                    stream_id;
         gboolean                 in_possession = FALSE;
@@ -1217,14 +1231,14 @@ match_stream_with_devices (GvcMixerControl    *control,
 
         devices  = g_hash_table_get_values (GVC_IS_MIXER_SOURCE (stream) ? control->priv->ui_inputs : control->priv->ui_outputs);
 
-        for (d = devices; d != NULL; d = d->next) {
+        for (GList *d = devices; d != NULL; d = d->next) {
                 GvcMixerUIDevice *device;
-                gint              device_stream_id;
-                gchar            *device_port_name;
-                gchar            *origin;
-                gchar            *description;
+                guint             device_stream_id;
+                g_autofree gchar *device_port_name = NULL;
+                g_autofree gchar *origin = NULL;
+                g_autofree gchar *description = NULL;
                 GvcMixerCard     *card;
-                gint              card_id;
+                guint             card_id;
 
                 device = d->data;
                 g_object_get (G_OBJECT (device),
@@ -1235,75 +1249,78 @@ match_stream_with_devices (GvcMixerControl    *control,
                              "port-name", &device_port_name,
                               NULL);
 
-                /* A device without a card has no port to match. */
                 if (card == NULL) {
-                        g_free (device_port_name);
-                        g_free (origin);
-                        g_free (description);
-                        continue;
-                }
+                        if (device_stream_id == stream_id) {
+                                g_debug ("Matched stream %u with card-less device '%s', with stream already setup",
+                                         stream_id, description);
+                                in_possession = TRUE;
+                        }
+                } else {
+                        card_id = gvc_mixer_card_get_index (card);
 
-                card_id = gvc_mixer_card_get_index (card);
-
-                g_debug ("Attempt to match_stream update_with_existing_outputs - Try description : '%s', origin : '%s', device port name : '%s', card : %p, AGAINST stream port: '%s', sink card id %i",
-                         description,
-                         origin,
-                         device_port_name,
-                         card,
-                         stream_port->port,
-                         stream_card_id);
-
-                if (stream_card_id == card_id &&
-                    g_strcmp0 (device_port_name, stream_port->port) == 0) {
-                        g_debug ("Match device with stream: We have a match with description: '%s', origin: '%s', cached already with device id %u, so set stream id to %i",
+                        g_debug ("Attempt to match_stream update_with_existing_outputs - Try description : '%s', origin : '%s', device port name : '%s', card : %p, AGAINST stream port: '%s', sink card id %i",
                                  description,
                                  origin,
-                                 gvc_mixer_ui_device_get_id (device),
-                                 stream_id);
+                                 device_port_name,
+                                 card,
+                                 stream_port->port,
+                                 stream_card_id);
 
-                        g_object_set (G_OBJECT (device),
-                                      "stream-id", (gint)stream_id,
-                                      NULL);
-                        in_possession = TRUE;
-                } else if (is_bluetooth &&
-                           stream_card_id == card_id &&
-                           device_stream_id == (gint) stream_id) {
-                        /* Only one UI device of a card can use the stream. */
-                        g_object_set (G_OBJECT (device),
-                                      "stream-id", GVC_MIXER_UI_DEVICE_INVALID,
-                                      NULL);
+                        if (stream_card_id == card_id) {
+                                if (g_strcmp0 (device_port_name, stream_port->port) == 0) {
+                                        g_debug ("Match device with stream: We have a match with description: '%s', origin: '%s', cached already with device id %u, so set stream id to %i",
+                                                 description,
+                                                 origin,
+                                                 gvc_mixer_ui_device_get_id (device),
+                                                 stream_id);
+
+                                        g_object_set (G_OBJECT (device),
+                                                      "stream-id", stream_id,
+                                                      NULL);
+                                        in_possession = TRUE;
+                                } else {
+                                        /* Other UI devices on that card that match the stream can't be valid */
+                                        if (device_stream_id == stream_id && is_bluetooth) {
+                                                g_object_set (G_OBJECT (device),
+                                                              "stream-id", GVC_MIXER_UI_DEVICE_INVALID,
+                                                              NULL);
+                                                g_debug ("Found another UI device for this stream: %d, resetting", stream_id);
+                                        }
+                                }
+                        }
                 }
-
-                g_free (device_port_name);
-                g_free (origin);
-                g_free (description);
-
-                if (in_possession == TRUE && !is_bluetooth)
-                        break;
         }
 
-        g_list_free (devices);
         return in_possession;
 }
 
-/* Clear the stream from the UI devices when a Bluetooth stream loses all ports. */
-static void
-clear_stream_from_devices (GvcMixerControl *control,
-                           GvcMixerStream  *stream)
-{
-        GList *devices, *d;
-        gint   stream_id = (gint) gvc_mixer_stream_get_id (stream);
 
+/* Clear stream-id from all UI devices that reference the stream that lost all ports */
+static void
+clear_stream_from_devices (GvcMixerControl    *control,
+                           GvcMixerStream     *stream)
+{
+        g_autoptr (GList)        devices = NULL;
+        guint                    stream_id;
+
+        stream_id = gvc_mixer_stream_get_id (stream);
         devices = g_hash_table_get_values (GVC_IS_MIXER_SOURCE (stream) ? control->priv->ui_inputs : control->priv->ui_outputs);
 
-        for (d = devices; d != NULL; d = d->next) {
-                if (gvc_mixer_ui_device_get_stream_id (d->data) == stream_id)
-                        g_object_set (G_OBJECT (d->data),
+        for (GList *d = devices; d != NULL; d = d->next) {
+                guint             device_stream_id;
+                GvcMixerUIDevice *device = d->data;
+
+                g_object_get (G_OBJECT (device),
+                              "stream-id", &device_stream_id,
+                              NULL);
+
+                if (device_stream_id == stream_id) {
+                        g_object_set (G_OBJECT (device),
                                       "stream-id", GVC_MIXER_UI_DEVICE_INVALID,
                                       NULL);
+                        g_debug ("Clearing stream-id: %d", stream_id);
+                }
         }
-
-        g_list_free (devices);
 }
 
 /*
@@ -1318,8 +1335,6 @@ clear_stream_from_devices (GvcMixerControl *control,
  * only then can we match the new hdmi sink with its corresponding device.
  *
  * Firstly it checks to see if the incoming stream has no ports.
- * - If a stream has no ports but has a valid card ID (bluetooth), it will attempt
- *   to match the device with the stream using the card id.
  * - If a stream has no ports and no valid card id, it goes ahead and makes a new
  *   device (software/network devices are only detectable at the sink/source level)
  * If the stream has ports it will match each port against the stream using match_stream_with_devices().
@@ -1328,7 +1343,7 @@ clear_stream_from_devices (GvcMixerControl *control,
  */
 static void
 sync_devices (GvcMixerControl *control,
-              GvcMixerStream* stream,
+              GvcMixerStream*  stream,
               gboolean         is_new,
               gboolean         is_bluetooth)
 {
@@ -1336,87 +1351,32 @@ sync_devices (GvcMixerControl *control,
         const GList *stream_ports;
         const GList *n = NULL;
         gboolean     is_output = !GVC_IS_MIXER_SOURCE (stream);
-        gint         stream_port_count = 0;
 
         stream_ports = gvc_mixer_stream_get_ports (stream);
 
         if (stream_ports == NULL && is_bluetooth) {
-                GvcMixerCard *card = gvc_mixer_control_lookup_card_id (control,
-                                                                       gvc_mixer_stream_get_card_index (stream));
-
-                if (card == NULL || gvc_mixer_card_get_ports (card) != NULL) {
-                        clear_stream_from_devices (control, stream);
-                        return;
-                }
+                clear_stream_from_devices (control, stream);
+                return;
         }
 
-        /* The UI device of a portless stream is made only once. */
-        if (stream_ports == NULL && !is_new)
-                return;
-
-        if (stream_ports == NULL) {
+        if (stream_ports == NULL && is_new) {
                 GvcMixerUIDevice *device;
-                /* No ports but a valid card */
-                if (gvc_mixer_stream_get_card_index (stream) != PA_INVALID_INDEX) {
-                        GList *devices, *d;
-                        gboolean in_possession = FALSE;
+                GObject *object;
 
-                        devices = g_hash_table_get_values (is_output ? control->priv->ui_outputs : control->priv->ui_inputs);
+                object = g_object_new (GVC_TYPE_MIXER_UI_DEVICE,
+                                       "stream-id", gvc_mixer_stream_get_id (stream),
+                                       "description", gvc_mixer_stream_get_description (stream),
+                                       "origin", "", /* Leave it empty for these special cases */
+                                       "port-name", NULL,
+                                       "port-available", TRUE,
+                                       "icon-name", gvc_mixer_stream_get_icon_name (stream),
+                                        NULL);
+                device = GVC_MIXER_UI_DEVICE (object);
 
-                        for (d = devices; d != NULL; d = d->next) {
-                                GvcMixerCard *card;
-                                gint card_id;
+                g_hash_table_insert (is_output ? control->priv->ui_outputs : control->priv->ui_inputs,
+                                     GUINT_TO_POINTER (gvc_mixer_ui_device_get_id (device)),
+                                     device);
 
-                                device = d->data;
-
-                                g_object_get (G_OBJECT (device),
-                                             "card", &card,
-                                              NULL);
-                                card_id = gvc_mixer_card_get_index (card);
-                                g_debug ("sync devices, device description - '%s', device card id - %i, stream description - %s, stream card id - %i",
-                                         gvc_mixer_ui_device_get_description (device),
-                                         card_id,
-                                         gvc_mixer_stream_get_description (stream),
-                                         gvc_mixer_stream_get_card_index (stream));
-                                if (card_id == gvc_mixer_stream_get_card_index (stream)) {
-                                        in_possession = TRUE;
-                                        break;
-                                }
-                        }
-                        g_list_free (devices);
-
-                        if (!in_possession) {
-                                g_warning ("Couldn't match the portless stream (with card) - '%s' is it an input ? -> %i, streams card id -> %i",
-                                           gvc_mixer_stream_get_description (stream),
-                                           GVC_IS_MIXER_SOURCE (stream),
-                                           gvc_mixer_stream_get_card_index (stream));
-                                return;
-                        }
-
-                        g_object_set (G_OBJECT (device),
-                                      "stream-id", (gint)gvc_mixer_stream_get_id (stream),
-                                      "description", gvc_mixer_stream_get_description (stream),
-                                      "origin", "", /*Leave it empty for these special cases*/
-                                      "port-name", NULL,
-                                      "port-available", TRUE,
-                                      NULL);
-                } else { /* Network sink/source has no ports and no card. */
-                        GObject *object;
-
-                        object = g_object_new (GVC_TYPE_MIXER_UI_DEVICE,
-                                               "stream-id", (gint)gvc_mixer_stream_get_id (stream),
-                                               "description", gvc_mixer_stream_get_description (stream),
-                                               "origin", "", /* Leave it empty for these special cases */
-                                               "port-name", NULL,
-                                               "port-available", TRUE,
-                                                NULL);
-                        device = GVC_MIXER_UI_DEVICE (object);
-
-                        g_hash_table_insert (is_output ? control->priv->ui_outputs : control->priv->ui_inputs,
-                                             GUINT_TO_POINTER (gvc_mixer_ui_device_get_id (device)),
-                                             g_object_ref (device));
-
-                }
                 g_signal_emit (G_OBJECT (control),
                                signals[is_output ? OUTPUT_ADDED : INPUT_ADDED],
                                0,
@@ -1430,7 +1390,6 @@ sync_devices (GvcMixerControl *control,
 
                 GvcMixerStreamPort *stream_port;
                 stream_port = n->data;
-                stream_port_count ++;
 
                 if (match_stream_with_devices (control, stream_port, stream, is_bluetooth))
                         continue;
@@ -1440,14 +1399,6 @@ sync_devices (GvcMixerControl *control,
                            stream_port->human_port,
                            gvc_mixer_stream_get_description (stream));
         }
-}
-
-static gboolean
-is_bluetooth (const pa_proplist *proplist)
-{
-        const char *bus = pa_proplist_gets (proplist, "device.bus");
-
-        return g_strcmp0 (bus, "bluetooth") == 0;
 }
 
 static void
@@ -1502,6 +1453,52 @@ set_icon_name_from_proplist (GvcMixerStream *stream,
         gvc_mixer_stream_set_icon_name (stream, t);
 }
 
+static GvcMixerStreamState
+translate_pa_sink_state (pa_sink_state_t state) {
+        switch (state) {
+        case PA_SINK_RUNNING:
+                return GVC_STREAM_STATE_RUNNING;
+        case PA_SINK_IDLE:
+                return GVC_STREAM_STATE_IDLE;
+        case PA_SINK_SUSPENDED:
+                return GVC_STREAM_STATE_SUSPENDED;
+        case PA_SINK_INIT:
+        case PA_SINK_INVALID_STATE:
+        case PA_SINK_UNLINKED:
+        default:
+                return GVC_STREAM_STATE_INVALID;
+        }
+}
+
+static GvcMixerStreamState
+translate_pa_source_state (pa_source_state_t state) {
+        switch (state) {
+        case PA_SOURCE_RUNNING:
+                return GVC_STREAM_STATE_RUNNING;
+        case PA_SOURCE_IDLE:
+                return GVC_STREAM_STATE_IDLE;
+        case PA_SOURCE_SUSPENDED:
+                return GVC_STREAM_STATE_SUSPENDED;
+        case PA_SOURCE_INVALID_STATE:
+        default:
+                return GVC_STREAM_STATE_INVALID;
+        }
+}
+
+static gboolean
+is_bluetooth (const pa_proplist *proplist)
+{
+        const char *bus = pa_proplist_gets (proplist, "device.bus");
+
+        if (bus == NULL)
+                return FALSE;
+
+        if (g_str_equal ("bluetooth", bus))
+                return TRUE;
+
+        return FALSE;
+}
+
 /*
  * Called when anything changes with a sink.
  */
@@ -1513,10 +1510,9 @@ update_sink (GvcMixerControl    *control,
         gboolean        is_new;
         pa_volume_t     max_volume;
         GvcChannelMap   *map;
-        GList           *list = NULL;
-        guint           i;
-        gboolean        is_bt;
         char            map_buff[PA_CHANNEL_MAP_SNPRINT_MAX];
+        GList          *list = NULL;
+        gboolean        is_bt;
 
         pa_channel_map_snprint (map_buff, PA_CHANNEL_MAP_SNPRINT_MAX, &info->channel_map);
 #if 1
@@ -1537,7 +1533,6 @@ update_sink (GvcMixerControl    *control,
                 stream = gvc_mixer_sink_new (control->priv->pa_context,
                                              info->index,
                                              map);
-
                 g_object_unref (map);
                 is_new = TRUE;
 
@@ -1547,11 +1542,10 @@ update_sink (GvcMixerControl    *control,
                 return;
         }
 
-        /* The server can change the ports of a sink and keep its index. */
-        for (i = 0; i < info->n_ports; i++) {
+        for (guint i = 0; i < info->n_ports; i++) {
                 GvcMixerStreamPort *port;
 
-                port = g_new0 (GvcMixerStreamPort, 1);
+                port = g_slice_new0 (GvcMixerStreamPort);
                 port->port = g_strdup (info->ports[i]->name);
                 port->human_port = g_strdup (info->ports[i]->description);
                 port->priority = info->ports[i]->priority;
@@ -1559,23 +1553,25 @@ update_sink (GvcMixerControl    *control,
 
                 list = g_list_prepend (list, port);
         }
-        gvc_mixer_stream_set_ports (stream, list);
+        gvc_mixer_stream_set_ports (stream, g_steal_pointer (&list));
 
         max_volume = pa_cvolume_max (&info->volume);
         gvc_mixer_stream_set_name (stream, info->name);
         gvc_mixer_stream_set_card_index (stream, info->card);
         gvc_mixer_stream_set_description (stream, info->description);
         set_icon_name_from_proplist (stream, info->proplist, "audio-card");
+        gvc_mixer_stream_set_form_factor (stream, pa_proplist_gets (info->proplist, PA_PROP_DEVICE_FORM_FACTOR));
         gvc_mixer_stream_set_sysfs_path (stream, pa_proplist_gets (info->proplist, "sysfs.path"));
         gvc_mixer_stream_set_volume (stream, (guint)max_volume);
         gvc_mixer_stream_set_is_muted (stream, info->mute);
         gvc_mixer_stream_set_can_decibel (stream, !!(info->flags & PA_SINK_DECIBEL_VOLUME));
         gvc_mixer_stream_set_base_volume (stream, (guint32) info->base_volume);
+        gvc_mixer_stream_set_state (stream, translate_pa_sink_state (info->state));
 
         is_bt = is_bluetooth (info->proplist);
-        /* The server can change the ports of a sink and keep its index. */
+        /* Sync devices as the port on the stream might have changed */
         if (!is_new)
-                sync_devices (control, stream, FALSE, is_bt);
+                sync_devices (control, stream, is_new, is_bt);
 
         /* Messy I know but to set the port everytime regardless of whether it has changed will cost us a
          * port change notify signal which causes the frontend to resync.
@@ -1589,7 +1585,8 @@ update_sink (GvcMixerControl    *control,
                         if (active_port == NULL ||
                             g_strcmp0 (active_port->port, info->active_port->name) != 0) {
                                 g_debug ("update sink - apparently a port update");
-                                gvc_mixer_stream_set_port (stream, info->active_port->name);
+                                if (!gvc_mixer_stream_set_port (stream, info->active_port->name))
+                                        g_warning ("Port update to of %d '%s' failed", info->index, info->active_port->name);
                         }
                 }
         }
@@ -1601,9 +1598,14 @@ update_sink (GvcMixerControl    *control,
                                      GUINT_TO_POINTER (info->index),
                                      g_object_ref (stream));
                 add_stream (control, stream);
-                /* Always sink on a new stream to able to assign the right stream id
+                /* Always sync on a new stream to able to assign the right stream id
                  * to the appropriate outputs (multiple potential outputs per stream). */
-                sync_devices (control, stream, TRUE, is_bt);
+                sync_devices (control, stream, is_new, is_bt);
+        } else {
+                g_signal_emit (G_OBJECT (control),
+                               signals[STREAM_CHANGED],
+                               0,
+                               gvc_mixer_stream_get_id (stream));
         }
 
         /*
@@ -1638,6 +1640,7 @@ update_sink (GvcMixerControl    *control,
         gvc_channel_map_volume_changed (map, &info->volume, FALSE);
 }
 
+
 static void
 update_source (GvcMixerControl      *control,
                const pa_source_info *info)
@@ -1646,7 +1649,6 @@ update_source (GvcMixerControl      *control,
         gboolean        is_new;
         pa_volume_t     max_volume;
         GList          *list = NULL;
-        guint           i;
         gboolean        is_bt;
 
 #if 1
@@ -1672,7 +1674,6 @@ update_source (GvcMixerControl      *control,
                 stream = gvc_mixer_source_new (control->priv->pa_context,
                                                info->index,
                                                map);
-
                 g_object_unref (map);
                 is_new = TRUE;
         } else if (gvc_mixer_stream_is_running (stream)) {
@@ -1681,11 +1682,10 @@ update_source (GvcMixerControl      *control,
                 return;
         }
 
-        /* The server can change the ports of a source and keep its index. */
-        for (i = 0; i < info->n_ports; i++) {
+        for (guint i = 0; i < info->n_ports; i++) {
                 GvcMixerStreamPort *port;
 
-                port = g_new0 (GvcMixerStreamPort, 1);
+                port = g_slice_new0 (GvcMixerStreamPort);
                 port->port = g_strdup (info->ports[i]->name);
                 port->human_port = g_strdup (info->ports[i]->description);
                 port->priority = info->ports[i]->priority;
@@ -1699,16 +1699,18 @@ update_source (GvcMixerControl      *control,
         gvc_mixer_stream_set_card_index (stream, info->card);
         gvc_mixer_stream_set_description (stream, info->description);
         set_icon_name_from_proplist (stream, info->proplist, "audio-input-microphone");
+        gvc_mixer_stream_set_form_factor (stream, pa_proplist_gets (info->proplist, PA_PROP_DEVICE_FORM_FACTOR));
         gvc_mixer_stream_set_volume (stream, (guint)max_volume);
         gvc_mixer_stream_set_is_muted (stream, info->mute);
         gvc_mixer_stream_set_can_decibel (stream, !!(info->flags & PA_SOURCE_DECIBEL_VOLUME));
         gvc_mixer_stream_set_base_volume (stream, (guint32) info->base_volume);
+        gvc_mixer_stream_set_state (stream, translate_pa_source_state (info->state));
         g_debug ("update source");
 
         is_bt = is_bluetooth (info->proplist);
-        /* The server can change the ports of a source and keep its index. */
+        /* Sync devices as the port on the stream might have changed */
         if (!is_new)
-                sync_devices (control, stream, FALSE, is_bt);
+                sync_devices (control, stream, is_new, is_bt);
 
         if (info->active_port != NULL) {
                 if (is_new)
@@ -1719,7 +1721,8 @@ update_source (GvcMixerControl      *control,
                         if (active_port == NULL ||
                             g_strcmp0 (active_port->port, info->active_port->name) != 0) {
                                 g_debug ("update source - apparently a port update");
-                                gvc_mixer_stream_set_port (stream, info->active_port->name);
+                                if (!gvc_mixer_stream_set_port (stream, info->active_port->name))
+                                        g_warning ("Port update to of %d '%s' failed", info->index, info->active_port->name);
                         }
                 }
         }
@@ -1729,7 +1732,12 @@ update_source (GvcMixerControl      *control,
                                      GUINT_TO_POINTER (info->index),
                                      g_object_ref (stream));
                 add_stream (control, stream);
-                sync_devices (control, stream, TRUE, is_bt);
+                sync_devices (control, stream, is_new, is_bt);
+        } else {
+                g_signal_emit (G_OBJECT (control),
+                               signals[STREAM_CHANGED],
+                               0,
+                               gvc_mixer_stream_get_id (stream));
         }
 
         if (control->priv->profile_swapping_device_id != GVC_MIXER_UI_DEVICE_INVALID) {
@@ -1825,7 +1833,7 @@ update_sink_input (GvcMixerControl          *control,
 
         set_application_id_from_proplist (stream, info->proplist);
         set_is_event_stream_from_proplist (stream, info->proplist);
-        set_icon_name_from_proplist (stream, info->proplist, "applications-multimedia");
+        set_icon_name_from_proplist (stream, info->proplist, "application-x-executable");
         gvc_mixer_stream_set_volume (stream, (guint)max_volume);
         gvc_mixer_stream_set_is_muted (stream, info->mute);
         gvc_mixer_stream_set_is_virtual (stream, info->client == PA_INVALID_INDEX);
@@ -1835,6 +1843,11 @@ update_sink_input (GvcMixerControl          *control,
                                      GUINT_TO_POINTER (info->index),
                                      g_object_ref (stream));
                 add_stream (control, stream);
+        } else {
+                g_signal_emit (G_OBJECT (control),
+                               signals[STREAM_CHANGED],
+                               0,
+                               gvc_mixer_stream_get_id (stream));
         }
 }
 
@@ -1844,6 +1857,7 @@ update_source_output (GvcMixerControl             *control,
 {
         GvcMixerStream *stream;
         gboolean        is_new;
+        pa_volume_t     max_volume;
         const char     *name;
 
 #if 1
@@ -1870,10 +1884,14 @@ update_source_output (GvcMixerControl             *control,
         name = (const char *)g_hash_table_lookup (control->priv->clients,
                                                   GUINT_TO_POINTER (info->client));
 
+        max_volume = pa_cvolume_max (&info->volume);
+
         gvc_mixer_stream_set_name (stream, name);
         gvc_mixer_stream_set_description (stream, info->name);
         set_application_id_from_proplist (stream, info->proplist);
         set_is_event_stream_from_proplist (stream, info->proplist);
+        gvc_mixer_stream_set_volume (stream, (guint)max_volume);
+        gvc_mixer_stream_set_is_muted (stream, info->mute);
         set_icon_name_from_proplist (stream, info->proplist, "audio-input-microphone");
 
         if (is_new) {
@@ -1881,6 +1899,11 @@ update_source_output (GvcMixerControl             *control,
                                      GUINT_TO_POINTER (info->index),
                                      g_object_ref (stream));
                 add_stream (control, stream);
+        } else {
+                g_signal_emit (G_OBJECT (control),
+                               signals[STREAM_CHANGED],
+                               0,
+                               gvc_mixer_stream_get_id (stream));
         }
 }
 
@@ -1941,16 +1964,16 @@ card_num_streams_to_status (guint sinks,
         return ret;
 }
 
-/**
+/*
  * A utility method to gather which card profiles are relevant to the port .
  */
 static GList *
 determine_profiles_for_port (pa_card_port_info *port,
-                             GList* card_profiles)
+                             const GList       *card_profiles)
 {
-        gint i;
+        guint i;
         GList *supported_profiles = NULL;
-        GList *p;
+        const GList *p;
         for (i = 0; i < port->n_profiles; i++) {
                 for (p = card_profiles; p != NULL; p = p->next) {
                         GvcMixerCardProfile *prof;
@@ -1959,9 +1982,9 @@ determine_profiles_for_port (pa_card_port_info *port,
                                 supported_profiles = g_list_append (supported_profiles, prof);
                 }
         }
-        g_debug ("%i profiles supported on port %s",
+        g_debug ("%i profiles supported on port %s / %s",
                  g_list_length (supported_profiles),
-                 port->description);
+                 port->description, port->name);
         return g_list_sort (supported_profiles, (GCompareFunc) gvc_mixer_card_profile_compare);
 }
 
@@ -1975,9 +1998,9 @@ is_card_port_an_output (GvcMixerCardPort* port)
  * This method will create a ui device for the given port.
  */
 static void
-create_ui_device_from_port (GvcMixerControl* control,
-                            GvcMixerCardPort* port,
-                            GvcMixerCard* card)
+update_ui_device_on_port_added (GvcMixerControl  *control,
+                                GvcMixerCardPort *port,
+                                GvcMixerCard     *card)
 {
         GvcMixerUIDeviceDirection  direction;
         GObject                   *object;
@@ -1987,12 +2010,13 @@ create_ui_device_from_port (GvcMixerControl* control,
         direction = (is_card_port_an_output (port) == TRUE) ? UIDeviceOutput : UIDeviceInput;
 
         object = g_object_new (GVC_TYPE_MIXER_UI_DEVICE,
-                               "type", (uint)direction,
+                               "type", (guint)direction,
                                "card", card,
                                "port-name", port->port,
                                "description", port->human_port,
                                "origin", gvc_mixer_card_get_name (card),
                                "port-available", available,
+                               "icon-name", port->icon_name,
                                NULL);
 
         uidevice = GVC_MIXER_UI_DEVICE (object);
@@ -2000,7 +2024,7 @@ create_ui_device_from_port (GvcMixerControl* control,
 
         g_hash_table_insert (is_card_port_an_output (port) ? control->priv->ui_outputs : control->priv->ui_inputs,
                              GUINT_TO_POINTER (gvc_mixer_ui_device_get_id (uidevice)),
-                             g_object_ref (uidevice));
+                             uidevice);
 
 
         if (available) {
@@ -2010,24 +2034,18 @@ create_ui_device_from_port (GvcMixerControl* control,
                                gvc_mixer_ui_device_get_id (uidevice));
         }
 
-        g_debug ("create_ui_device_from_port, direction %u, description '%s', origin '%s', port available %i", 
+        g_debug ("update_ui_device_on_port_added, direction %u, description '%s', origin '%s', port available %i",
                  direction,
                  port->human_port,
                  gvc_mixer_card_get_name (card),
                  available);
 }
 
-/*
- * This method will match up GvcMixerCardPorts with existing devices.
- * A match is achieved if the device's card-id and the port's card-id are the same
- * && the device's port-name and the card-port's port member are the same.
- * A signal is then sent adding or removing that device from the UI depending on the availability of the port.
- */
 static void
-match_card_port_with_existing_device (GvcMixerControl   *control,
-                                      GvcMixerCardPort  *card_port,
-                                      GvcMixerCard      *card,
-                                      gboolean           available)
+update_ui_device_on_port_changed (GvcMixerControl   *control,
+                                  GvcMixerCardPort  *card_port,
+                                  pa_card_port_info *new_port_info,
+                                  GvcMixerCard      *card)
 {
         GList                   *d;
         GList                   *devices;
@@ -2048,16 +2066,34 @@ match_card_port_with_existing_device (GvcMixerControl   *control,
 
                 if (g_strcmp0 (card_port->port, device_port_name) == 0 &&
                         device_card == card) {
+                        gboolean was_available;
+                        gboolean is_available;
+                        const GList *card_profiles = gvc_mixer_card_get_profiles (card);
+
+                        was_available = card_port->available != PA_PORT_AVAILABLE_NO;
+                        is_available = new_port_info->available != PA_PORT_AVAILABLE_NO;
+
                         g_debug ("Found the relevant device %s, update its port availability flag to %i, is_output %i",
                                  device_port_name,
-                                 available,
+                                 is_available,
                                  is_output);
-                        g_object_set (G_OBJECT (device),
-                                      "port-available", available, NULL);
-                        g_signal_emit (G_OBJECT (control),
-                                       is_output ? signals[available ? OUTPUT_ADDED : OUTPUT_REMOVED] : signals[available ? INPUT_ADDED : INPUT_REMOVED],
-                                       0,
-                                       gvc_mixer_ui_device_get_id (device));
+
+                        card_port->available = new_port_info->available;
+
+                        g_list_free (card_port->profiles);
+                        card_port->profiles = determine_profiles_for_port (new_port_info, card_profiles);
+
+                        gvc_mixer_ui_device_set_profiles (device, card_port->profiles);
+
+                        if (is_available != was_available) {
+                                g_object_set (G_OBJECT (device),
+                                              "port-available", is_available, NULL);
+                                g_signal_emit (G_OBJECT (control),
+                                               is_output ? signals[is_available ? OUTPUT_ADDED : OUTPUT_REMOVED]
+                                                         : signals[is_available ? INPUT_ADDED : INPUT_REMOVED],
+                                               0,
+                                               gvc_mixer_ui_device_get_id (device));
+                        }
                }
                g_free (device_port_name);
         }
@@ -2066,57 +2102,488 @@ match_card_port_with_existing_device (GvcMixerControl   *control,
 }
 
 static void
-create_ui_device_from_card (GvcMixerControl *control,
-                            GvcMixerCard    *card)
+maybe_remove_ui_device (GvcMixerControl  *control,
+                        GvcMixerUIDevice *device)
 {
-        GObject          *object;
-        GvcMixerUIDevice *in;
-        GvcMixerUIDevice *out;
-        const GList      *profiles;
+        /* We add UIDevices for ports or for streams, so remove them if the device now
+         * has neither.
+         */
+        if (gvc_mixer_ui_device_get_stream_id (device) == GVC_MIXER_UI_DEVICE_INVALID &&
+            !gvc_mixer_ui_device_has_ports (device)) {
+                gboolean is_output = gvc_mixer_ui_device_is_output (device);
 
-        /* For now just create two devices and presume this device is multi directional
-         * Ensure to remove both on card removal (available to false by default) */
-        profiles = gvc_mixer_card_get_profiles (card);
+                g_debug ("Removing UIDevice %s",
+                         gvc_mixer_ui_device_get_description (device));
 
-        g_debug ("Portless card just registered - %i", gvc_mixer_card_get_index (card));
-
-        object = g_object_new (GVC_TYPE_MIXER_UI_DEVICE,
-                               "type", UIDeviceInput,
-                               "description", gvc_mixer_card_get_name (card),
-                               "origin", "", /* Leave it empty for these special cases */
-                               "port-name", NULL,
-                               "port-available", FALSE,
-                               "card", card,
-                               NULL);
-        in = GVC_MIXER_UI_DEVICE (object);
-        gvc_mixer_ui_device_set_profiles (in, profiles);
-
-        g_hash_table_insert (control->priv->ui_inputs,
-                             GUINT_TO_POINTER (gvc_mixer_ui_device_get_id (in)),
-                             g_object_ref (in));
-        object = g_object_new (GVC_TYPE_MIXER_UI_DEVICE,
-                               "type", UIDeviceOutput,
-                               "description", gvc_mixer_card_get_name (card),
-                               "origin", "", /* Leave it empty for these special cases */
-                               "port-name", NULL,
-                               "port-available", FALSE,
-                               "card", card,
-                               NULL);
-        out = GVC_MIXER_UI_DEVICE (object);
-        gvc_mixer_ui_device_set_profiles (out, profiles);
-
-        g_hash_table_insert (control->priv->ui_outputs,
-                             GUINT_TO_POINTER (gvc_mixer_ui_device_get_id (out)),
-                             g_object_ref (out));
+                g_hash_table_remove (is_output ? control->priv->ui_outputs : control->priv->ui_inputs,
+                                     GUINT_TO_POINTER (gvc_mixer_ui_device_get_id (device)));
+        }
 }
+
+static void
+update_ui_device_on_port_removed (GvcMixerControl  *control,
+                                  GvcMixerCardPort *card_port,
+                                  GvcMixerCard     *card)
+{
+        GList *d;
+        GList *devices;
+        gboolean is_output = is_card_port_an_output (card_port);
+
+        devices  = g_hash_table_get_values (is_output ? control->priv->ui_outputs : control->priv->ui_inputs);
+        for (d = devices; d != NULL; d = d->next) {
+                GvcMixerUIDevice *device = d->data;
+                GvcMixerCard *device_card;
+                gchar *device_port_name;
+
+                g_object_get (G_OBJECT (device),
+                             "card", &device_card,
+                             "port-name", &device_port_name,
+                              NULL);
+
+                if (g_strcmp0 (card_port->port, device_port_name) == 0 && device_card == card) {
+                        g_object_set (G_OBJECT (device),
+                                      "card", NULL,
+                                      "port-name", NULL,
+                                       NULL);
+
+                        g_signal_emit (G_OBJECT (control),
+                                       signals[is_output ? OUTPUT_REMOVED : INPUT_REMOVED],
+                                       0,
+                                       gvc_mixer_ui_device_get_id (device));
+
+                        maybe_remove_ui_device (control, device);
+                }
+
+               g_free (device_port_name);
+        }
+
+        g_list_free (devices);
+}
+
+#ifdef HAVE_ALSA
+typedef struct {
+        char *port_name_to_set;
+        guint32 headset_card;
+} PortStatusData;
+
+static void
+port_status_data_free (PortStatusData *data)
+{
+        if (data == NULL)
+                return;
+        g_free (data->port_name_to_set);
+        g_free (data);
+}
+
+/*
+ We need to re-enumerate sources and sinks every time the user makes a choice,
+ because they can change due to use interaction in other software (or policy
+ changes inside PulseAudio). Enumeration means PulseAudio will do a series of
+ callbacks, one for every source/sink.
+ Set the port when we find the correct source/sink.
+ */
+
+static void
+sink_info_cb (pa_context         *c,
+              const pa_sink_info *i,
+              int                 eol,
+              void               *userdata)
+{
+        PortStatusData *data = userdata;
+        pa_operation *o;
+        guint j;
+        const char *s;
+
+        if (eol != 0) {
+                port_status_data_free (data);
+                return;
+        }
+
+        if (i->card != data->headset_card)
+                return;
+
+        s = data->port_name_to_set;
+
+        if (i->active_port &&
+            strcmp (i->active_port->name, s) == 0)
+                return;
+
+        for (j = 0; j < i->n_ports; j++)
+                if (strcmp (i->ports[j]->name, s) == 0)
+                        break;
+
+        if (j >= i->n_ports)
+                return;
+
+        o = pa_context_set_sink_port_by_index (c, i->index, s, NULL, NULL);
+        g_clear_pointer (&o, pa_operation_unref);
+}
+
+static void
+source_info_cb (pa_context           *c,
+                const pa_source_info *i,
+                int                   eol,
+                void                 *userdata)
+{
+        PortStatusData *data = userdata;
+        pa_operation *o;
+        guint j;
+        const char *s;
+
+        if (eol != 0) {
+                port_status_data_free (data);
+                return;
+        }
+
+        if (i->card != data->headset_card)
+                return;
+
+        s = data->port_name_to_set;
+
+        for (j = 0; j < i->n_ports; j++) {
+                if (g_str_equal (i->ports[j]->name, s)) {
+                        o = pa_context_set_default_source (c,
+                                                           i->name,
+                                                           NULL,
+                                                           NULL);
+                        if (o == NULL) {
+                                g_warning ("pa_context_set_default_source() failed");
+                                return;
+                        }
+                }
+	}
+
+        if (i->active_port && strcmp (i->active_port->name, s) == 0)
+                return;
+
+        for (j = 0; j < i->n_ports; j++)
+                if (strcmp (i->ports[j]->name, s) == 0)
+                        break;
+
+        if (j >= i->n_ports)
+                return;
+
+        o = pa_context_set_source_port_by_index(c, i->index, s, NULL, NULL);
+        g_clear_pointer (&o, pa_operation_unref);
+}
+
+static void
+gvc_mixer_control_set_port_status_for_headset (GvcMixerControl *control,
+                                               guint            id,
+                                               const char      *port_name,
+                                               gboolean         is_output)
+{
+        pa_operation *o;
+        PortStatusData *data;
+
+        if (port_name == NULL)
+                return;
+
+        data = g_new0 (PortStatusData, 1);
+        data->port_name_to_set = g_strdup (port_name);
+        data->headset_card = id;
+
+        if (is_output)
+                o = pa_context_get_sink_info_list (control->priv->pa_context, sink_info_cb, data);
+        else
+                o = pa_context_get_source_info_list (control->priv->pa_context, source_info_cb, data);
+
+        g_clear_pointer (&o, pa_operation_unref);
+}
+#endif /* HAVE_ALSA */
+
+static void
+free_priv_port_names (GvcMixerControl    *control)
+{
+#ifdef HAVE_ALSA
+        g_clear_pointer (&control->priv->headphones_name, g_free);
+        g_clear_pointer (&control->priv->headsetmic_name, g_free);
+        g_clear_pointer (&control->priv->headphonemic_name, g_free);
+        g_clear_pointer (&control->priv->internalspk_name, g_free);
+        g_clear_pointer (&control->priv->internalmic_name, g_free);
+#endif
+}
+
+void
+gvc_mixer_control_set_headset_port (GvcMixerControl      *control,
+                                    guint                 id,
+                                    GvcHeadsetPortChoice  choice)
+{
+        g_return_if_fail (GVC_IS_MIXER_CONTROL (control));
+
+#ifdef HAVE_ALSA
+        switch (choice) {
+        case GVC_HEADSET_PORT_CHOICE_HEADPHONES:
+                gvc_mixer_control_set_port_status_for_headset (control, id, control->priv->headphones_name, TRUE);
+                gvc_mixer_control_set_port_status_for_headset (control, id, control->priv->internalmic_name, FALSE);
+                break;
+        case GVC_HEADSET_PORT_CHOICE_HEADSET:
+                gvc_mixer_control_set_port_status_for_headset (control, id, control->priv->headphones_name, TRUE);
+                gvc_mixer_control_set_port_status_for_headset (control, id, control->priv->headsetmic_name, FALSE);
+                break;
+        case GVC_HEADSET_PORT_CHOICE_MIC:
+                gvc_mixer_control_set_port_status_for_headset (control, id, control->priv->internalspk_name, TRUE);
+                gvc_mixer_control_set_port_status_for_headset (control, id, control->priv->headphonemic_name, FALSE);
+                break;
+        case GVC_HEADSET_PORT_CHOICE_NONE:
+        default:
+                g_assert_not_reached ();
+        }
+#else
+        g_warning ("BUG: libgnome-volume-control compiled without ALSA support");
+#endif /* HAVE_ALSA */
+}
+
+#ifdef HAVE_ALSA
+typedef struct {
+        const pa_card_port_info *headphones;
+        const pa_card_port_info *headsetmic;
+        const pa_card_port_info *headphonemic;
+        const pa_card_port_info *internalmic;
+        const pa_card_port_info *internalspk;
+} headset_ports;
+
+/*
+   In PulseAudio without ucm, ports will show up with the following names:
+   Headphones - analog-output-headphones
+   Headset mic - analog-input-headset-mic (was: analog-input-microphone-headset)
+   Jack in mic-in mode - analog-input-headphone-mic (was: analog-input-microphone)
+
+   However, since regular mics also show up as analog-input-microphone,
+   we need to check for certain controls on alsa mixer level too, to know
+   if we deal with a separate mic jack, or a multi-function jack with a
+   mic-in mode (also called "headphone mic").
+   We check for the following names:
+
+   Headphone Mic Jack - indicates headphone and mic-in mode share the same jack,
+     i e, not two separate jacks. Hardware cannot distinguish between a
+     headphone and a mic.
+   Headset Mic Phantom Jack - indicates headset jack where hardware can not
+     distinguish between headphones and headsets
+   Headset Mic Jack - indicates headset jack where hardware can distinguish
+     between headphones and headsets. There is no use popping up a dialog in
+     this case, unless we already need to do this for the mic-in mode.
+
+   From the PA_PROCOTOL_VERSION=34, The device_port structure adds 2 members
+   availability_group and type, with the help of these 2 members, we could
+   consolidate the port checking and port setting for non-ucm and with-ucm
+   cases.
+*/
+
+#define HEADSET_PORT_SET(dst, src) \
+        do { \
+                if (!(dst) || (dst)->priority < (src)->priority) \
+                        dst = src; \
+        } while (0)
+
+#define GET_PORT_NAME(x) (x ? g_strdup (x->name) : NULL)
+
+static headset_ports *
+get_headset_ports (GvcMixerControl    *control,
+                   const pa_card_info *c)
+{
+        headset_ports *h;
+        guint i;
+
+        h = g_new0 (headset_ports, 1);
+
+        for (i = 0; i < c->n_ports; i++) {
+                pa_card_port_info *p = c->ports[i];
+                if (control->priv->server_protocol_version < 34) {
+                        if (g_str_equal (p->name, "analog-output-headphones"))
+                                h->headphones = p;
+                        else if (g_str_equal (p->name, "analog-input-headset-mic"))
+                                h->headsetmic = p;
+                        else if (g_str_equal (p->name, "analog-input-headphone-mic"))
+                                h->headphonemic = p;
+                        else if (g_str_equal (p->name, "analog-input-internal-mic"))
+                                h->internalmic = p;
+                        else if (g_str_equal (p->name, "analog-output-speaker"))
+                                h->internalspk = p;
+                } else {
+#if (PA_PROTOCOL_VERSION >= 34)
+                        /* in the first loop, set only headphones */
+                        /* the microphone ports are assigned in the second loop */
+                        if (p->type == PA_DEVICE_PORT_TYPE_HEADPHONES) {
+                                if (p->availability_group)
+                                        HEADSET_PORT_SET (h->headphones, p);
+                        } else if (p->type == PA_DEVICE_PORT_TYPE_SPEAKER) {
+                                HEADSET_PORT_SET (h->internalspk, p);
+                        } else if (p->type == PA_DEVICE_PORT_TYPE_MIC) {
+                                if (!p->availability_group)
+                                        HEADSET_PORT_SET (h->internalmic, p);
+                        }
+#else
+                        g_warning_once ("libgnome-volume-control running against PulseAudio %u, "
+                                        "but compiled against older %d, report a bug to your distribution",
+                                        control->priv->server_protocol_version,
+                                        PA_PROTOCOL_VERSION);
+#endif
+                }
+        }
+
+#if (PA_PROTOCOL_VERSION >= 34)
+        if (h->headphones && (control->priv->server_protocol_version >= 34)) {
+                for (i = 0; i < c->n_ports; i++) {
+                        pa_card_port_info *p = c->ports[i];
+                        if (g_strcmp0(h->headphones->availability_group, p->availability_group))
+                                continue;
+                        if (p->direction != PA_DIRECTION_INPUT)
+                                continue;
+                        if (p->type == PA_DEVICE_PORT_TYPE_HEADSET)
+                                HEADSET_PORT_SET (h->headsetmic, p);
+                        else if (p->type == PA_DEVICE_PORT_TYPE_MIC)
+                                HEADSET_PORT_SET (h->headphonemic, p);
+                }
+        }
+#endif
+
+        return h;
+}
+
+static gboolean
+verify_alsa_card (int       cardindex,
+                  gboolean *headsetmic,
+                  gboolean *headphonemic)
+{
+        char *ctlstr;
+        snd_hctl_t *hctl;
+        snd_ctl_elem_id_t *id;
+        int err;
+
+        *headsetmic = FALSE;
+        *headphonemic = FALSE;
+
+        ctlstr = g_strdup_printf ("hw:%i", cardindex);
+        if ((err = snd_hctl_open (&hctl, ctlstr, 0)) < 0) {
+                g_warning ("snd_hctl_open failed: %s", snd_strerror(err));
+                g_free (ctlstr);
+                return FALSE;
+        }
+        g_free (ctlstr);
+
+        if ((err = snd_hctl_load (hctl)) < 0) {
+                g_warning ("snd_hctl_load failed: %s", snd_strerror(err));
+                snd_hctl_close (hctl);
+                return FALSE;
+        }
+
+        snd_ctl_elem_id_alloca (&id);
+
+        snd_ctl_elem_id_clear (id);
+        snd_ctl_elem_id_set_interface (id, SND_CTL_ELEM_IFACE_CARD);
+        snd_ctl_elem_id_set_name (id, "Headphone Mic Jack");
+        if (snd_hctl_find_elem (hctl, id))
+                *headphonemic = TRUE;
+
+        snd_ctl_elem_id_clear (id);
+        snd_ctl_elem_id_set_interface (id, SND_CTL_ELEM_IFACE_CARD);
+        snd_ctl_elem_id_set_name (id, "Headset Mic Phantom Jack");
+        if (snd_hctl_find_elem (hctl, id))
+                *headsetmic = TRUE;
+
+        if (*headphonemic) {
+                snd_ctl_elem_id_clear (id);
+                snd_ctl_elem_id_set_interface (id, SND_CTL_ELEM_IFACE_CARD);
+                snd_ctl_elem_id_set_name (id, "Headset Mic Jack");
+                if (snd_hctl_find_elem (hctl, id))
+                        *headsetmic = TRUE;
+        }
+
+        snd_hctl_close (hctl);
+        return *headsetmic || *headphonemic;
+}
+
+static void
+check_audio_device_selection_needed (GvcMixerControl    *control,
+                                     const pa_card_info *info)
+{
+        headset_ports *h;
+        gboolean start_dialog, stop_dialog;
+
+        start_dialog = FALSE;
+        stop_dialog = FALSE;
+        h = get_headset_ports (control, info);
+
+        if (!h->headphones ||
+            (!h->headsetmic && !h->headphonemic)) {
+                /* Not a headset jack */
+                goto out;
+        }
+
+        if (control->priv->headset_card != (int) info->index) {
+                int cardindex;
+                gboolean hsmic = TRUE;
+                gboolean hpmic = TRUE;
+                const char *s;
+
+                s = pa_proplist_gets (info->proplist, "alsa.card");
+                if (!s)
+                        goto out;
+
+                cardindex = strtol (s, NULL, 10);
+                if (cardindex == 0 && strcmp(s, "0") != 0)
+                        goto out;
+
+                if (control->priv->server_protocol_version < 34) {
+                        if (!verify_alsa_card(cardindex, &hsmic, &hpmic))
+                                goto out;
+                }
+
+                control->priv->headset_card = info->index;
+                control->priv->has_headsetmic = hsmic && h->headsetmic;
+                control->priv->has_headphonemic = hpmic && h->headphonemic;
+        } else {
+                start_dialog = (h->headphones->available != PA_PORT_AVAILABLE_NO) && !control->priv->headset_plugged_in;
+                stop_dialog = (h->headphones->available == PA_PORT_AVAILABLE_NO) && control->priv->headset_plugged_in;
+        }
+
+        control->priv->headset_plugged_in = h->headphones->available != PA_PORT_AVAILABLE_NO;
+        free_priv_port_names (control);
+        control->priv->headphones_name = GET_PORT_NAME(h->headphones);
+        control->priv->headsetmic_name = GET_PORT_NAME(h->headsetmic);
+        control->priv->headphonemic_name = GET_PORT_NAME(h->headphonemic);
+        control->priv->internalspk_name = GET_PORT_NAME(h->internalspk);
+        control->priv->internalmic_name = GET_PORT_NAME(h->internalmic);
+
+        if (!start_dialog &&
+            !stop_dialog)
+                goto out;
+
+        if (stop_dialog) {
+                g_signal_emit (G_OBJECT (control),
+                               signals[AUDIO_DEVICE_SELECTION_NEEDED],
+                               0,
+                               info->index,
+                               FALSE,
+                               GVC_HEADSET_PORT_CHOICE_NONE);
+        } else {
+                GvcHeadsetPortChoice choices;
+
+                choices = GVC_HEADSET_PORT_CHOICE_HEADPHONES;
+                if (control->priv->has_headsetmic)
+                        choices |= GVC_HEADSET_PORT_CHOICE_HEADSET;
+                if (control->priv->has_headphonemic)
+                        choices |= GVC_HEADSET_PORT_CHOICE_MIC;
+
+                g_signal_emit (G_OBJECT (control),
+                               signals[AUDIO_DEVICE_SELECTION_NEEDED],
+                               0,
+                               info->index,
+                               TRUE,
+                               choices);
+        }
+
+out:
+        g_free (h);
+}
+#endif /* HAVE_ALSA */
 
 /*
  * At this point we can determine all devices available to us (besides network 'ports')
  * This is done by the following:
  *
  * - gvc_mixer_card and gvc_mixer_card_ports are created and relevant setters are called.
- * - First it checks to see if it's a portless card. Bluetooth devices are portless AFAIHS.
- *        If so it creates two devices, an input and an output.
  * - If it's a 'normal' card with ports it will create a new ui-device or
  *   synchronise port availability with the existing device cached for that port on this card. */
 
@@ -2124,16 +2591,17 @@ static void
 update_card (GvcMixerControl      *control,
              const pa_card_info   *info)
 {
-        const GList  *card_ports = NULL;
         const GList  *m = NULL;
         GvcMixerCard *card;
         gboolean      is_new = FALSE;
+        GList *profile_list = NULL;
+        GList *old_ports;
 #if 1
         guint i;
         const char *key;
         void *state;
 
-        g_debug ("Udpating card %s (index: %u driver: %s):",
+        g_debug ("Updating card %s (index: %u driver: %s):",
                  info->name, info->index, info->driver);
 
         for (i = 0; i < info->n_profiles; i++) {
@@ -2156,41 +2624,26 @@ update_card (GvcMixerControl      *control,
         card = g_hash_table_lookup (control->priv->cards,
                                     GUINT_TO_POINTER (info->index));
         if (card == NULL) {
-                GList *profile_list = NULL;
-                GList *port_list = NULL;
-
-                for (i = 0; i < info->n_profiles; i++) {
-                        GvcMixerCardProfile *profile;
-                        struct pa_card_profile_info pi = info->profiles[i];
-
-                        profile = g_new0 (GvcMixerCardProfile, 1);
-                        profile->profile = g_strdup (pi.name);
-                        profile->human_profile = g_strdup (pi.description);
-                        profile->status = card_num_streams_to_status (pi.n_sinks, pi.n_sources);
-                        profile->n_sinks = pi.n_sinks;
-                        profile->n_sources = pi.n_sources;
-                        profile->priority = pi.priority;
-                        profile_list = g_list_prepend (profile_list, profile);
-                }
                 card = gvc_mixer_card_new (control->priv->pa_context,
                                            info->index);
-                gvc_mixer_card_set_profiles (card, profile_list);
-
-                for (i = 0; i < info->n_ports; i++) {
-                        GvcMixerCardPort *port;
-                        port = g_new0 (GvcMixerCardPort, 1);
-                        port->port = g_strdup (info->ports[i]->name);
-                        port->human_port = g_strdup (info->ports[i]->description);
-                        port->priority = info->ports[i]->priority;
-                        port->available = info->ports[i]->available;
-                        port->direction = info->ports[i]->direction;
-                        port->profiles = determine_profiles_for_port (info->ports[i], profile_list);
-                        port_list = g_list_prepend (port_list, port);
-                }
-                gvc_mixer_card_set_ports (card, port_list);
                 is_new = TRUE;
         }
 
+        for (i = 0; i < info->n_profiles; i++) {
+                GvcMixerCardProfile *profile;
+                struct pa_card_profile_info pi = info->profiles[i];
+
+                profile = g_new0 (GvcMixerCardProfile, 1);
+                profile->profile = g_strdup (pi.name);
+                profile->human_profile = g_strdup (pi.description);
+                profile->status = card_num_streams_to_status (pi.n_sinks, pi.n_sources);
+                profile->n_sinks = pi.n_sinks;
+                profile->n_sources = pi.n_sources;
+                profile->priority = pi.priority;
+                profile_list = g_list_prepend (profile_list, profile);
+        }
+
+        gvc_mixer_card_set_profiles (card, profile_list);
         gvc_mixer_card_set_name (card, pa_proplist_gets (info->proplist, "device.description"));
         gvc_mixer_card_set_icon_name (card, pa_proplist_gets (info->proplist, "device.icon_name"));
         gvc_mixer_card_set_profile (card, info->active_profile->name);
@@ -2198,39 +2651,62 @@ update_card (GvcMixerControl      *control,
         if (is_new) {
                 g_hash_table_insert (control->priv->cards,
                                      GUINT_TO_POINTER (info->index),
-                                     g_object_ref (card));
+                                     card);
         }
 
-        card_ports = gvc_mixer_card_get_ports (card);
+        old_ports = g_list_copy ((GList *)gvc_mixer_card_get_ports (card));
+        for (m = old_ports; m; m = m->next) {
+                GvcMixerCardPort *card_port = m->data;
+                gboolean found = FALSE;
 
-        if (card_ports == NULL && is_new) {
-                g_debug ("Portless card just registered - %s", gvc_mixer_card_get_name (card));
-                create_ui_device_from_card (control, card);
-        }
+                for (i = 0; i < info->n_ports; i++) {
+                        pa_card_port_info *port = info->ports[i];
 
-        for (m = card_ports; m != NULL; m = m->next) {
-                GvcMixerCardPort *card_port;
-                card_port = m->data;
-                if (is_new)
-                        create_ui_device_from_port (control, card_port, card);
-                else {
-                        for (i = 0; i < info->n_ports; i++) {
-                                if (g_strcmp0 (card_port->port, info->ports[i]->name) == 0) {
-                                        if ((card_port->available == PA_PORT_AVAILABLE_NO) !=  (info->ports[i]->available == PA_PORT_AVAILABLE_NO)) {
-                                                card_port->available = info->ports[i]->available;
-                                                g_debug ("sync port availability on card %i, card port name '%s', new available value %i",
-                                                          gvc_mixer_card_get_index (card),
-                                                          card_port->port,
-                                                          card_port->available);
-                                                match_card_port_with_existing_device (control,
-                                                                                      card_port,
-                                                                                      card,
-                                                                                      card_port->available != PA_PORT_AVAILABLE_NO);
-                                        }
-                                }
-                        }
+                        if (g_strcmp0 (card_port->port, port->name) == 0)
+                                found = TRUE;
+                }
+
+                if (!found) {
+                        update_ui_device_on_port_removed (control, card_port, card);
+                        gvc_mixer_card_remove_port (card, card_port);
                 }
         }
+        g_clear_pointer (&old_ports, g_list_free);
+
+        for (i = 0; i < info->n_ports; i++) {
+                pa_card_port_info *port = info->ports[i];
+                gboolean found = FALSE;
+
+                for (m = gvc_mixer_card_get_ports (card); m; m = m->next) {
+                        GvcMixerCardPort *card_port = m->data;
+
+                        if (g_strcmp0 (card_port->port, port->name) == 0) {
+                                found = TRUE;
+                                update_ui_device_on_port_changed (control, card_port, port, card);
+                        }
+                }
+
+                if (!found) {
+                        GvcMixerCardPort *card_port;
+
+                        card_port = g_new0 (GvcMixerCardPort, 1);
+                        card_port->port = g_strdup (port->name);
+                        card_port->human_port = g_strdup (port->description);
+                        card_port->priority = port->priority;
+                        card_port->available = port->available;
+                        card_port->direction = port->direction;
+                        card_port->icon_name = g_strdup (pa_proplist_gets (port->proplist, "device.icon_name"));
+                        card_port->profiles = determine_profiles_for_port (port, profile_list);
+
+                        gvc_mixer_card_add_port (card, card_port);
+                        update_ui_device_on_port_added (control, card_port, card);
+                }
+        }
+
+#ifdef HAVE_ALSA
+        check_audio_device_selection_needed (control, info);
+#endif /* HAVE_ALSA */
+
         g_signal_emit (G_OBJECT (control),
                        signals[CARD_ADDED],
                        0,
@@ -2448,10 +2924,16 @@ update_event_role_stream (GvcMixerControl                  *control,
                                               GUINT_TO_POINTER (control->priv->event_sink_input_id));
         }
 
-        max_volume = pa_cvolume_max (&info->volume);
+        /* 0 channels here means there is no valid volume in
+         * pa_ext_stream_restore_info() and in the saved stream entry of
+         * module-stream-restore in PulseAudio. */
+        if (info->volume.channels == 0)
+                max_volume = PA_VOLUME_NORM;
+        else
+                max_volume = pa_cvolume_max (&info->volume);
 
         gvc_mixer_stream_set_name (stream, _("System Sounds"));
-        gvc_mixer_stream_set_icon_name (stream, "unity-sound-panel");
+        gvc_mixer_stream_set_icon_name (stream, "audio-x-generic");
         gvc_mixer_stream_set_volume (stream, (guint)max_volume);
         gvc_mixer_stream_set_is_muted (stream, info->mute);
 
@@ -2696,6 +3178,9 @@ remove_card (GvcMixerControl *control,
 
                 g_object_get (G_OBJECT (device), "card", &card, NULL);
 
+                if (card == NULL)
+                        continue;
+
                 if (gvc_mixer_card_get_index (card) == index) {
                         g_signal_emit (G_OBJECT (control),
                                        signals[gvc_mixer_ui_device_is_output (device) ? OUTPUT_REMOVED : INPUT_REMOVED],
@@ -2748,7 +3233,7 @@ remove_sink (GvcMixerControl *control,
                         devices = g_hash_table_get_values (control->priv->ui_outputs);
 
                         for (d = devices; d != NULL; d = d->next) {
-                                gint stream_id = GVC_MIXER_UI_DEVICE_INVALID;
+                                guint stream_id = GVC_MIXER_UI_DEVICE_INVALID;
                                 device = d->data;
                                 g_object_get (G_OBJECT (device),
                                              "stream-id", &stream_id,
@@ -2796,7 +3281,7 @@ remove_source (GvcMixerControl *control,
                         devices = g_hash_table_get_values (control->priv->ui_inputs);
 
                         for (d = devices; d != NULL; d = d->next) {
-                                gint stream_id = GVC_MIXER_UI_DEVICE_INVALID;
+                                guint stream_id = GVC_MIXER_UI_DEVICE_INVALID;
                                 device = d->data;
                                 g_object_get (G_OBJECT (device),
                                              "stream-id", &stream_id,
@@ -2913,6 +3398,8 @@ _pa_context_subscribe_cb (pa_context                  *context,
                         req_update_card (control, index);
                 }
                 break;
+        default:
+                break;
         }
 }
 
@@ -2950,6 +3437,7 @@ gvc_mixer_control_ready (GvcMixerControl *control)
         req_update_sink_input_info (control, -1);
         req_update_source_output_info (control, -1);
 
+        control->priv->server_protocol_version = pa_context_get_server_protocol_version (control->priv->pa_context);
 
         control->priv->n_outstanding = 6;
 
@@ -2996,7 +3484,7 @@ gvc_mixer_new_pa_context (GvcMixerControl *self)
                           "org.gnome.VolumeControl");
         pa_proplist_sets (proplist,
                           PA_PROP_APPLICATION_ICON_NAME,
-                          "unity-sound-panel");
+                          "multimedia-volume-control");
         pa_proplist_sets (proplist,
                           PA_PROP_APPLICATION_VERSION,
                           PACKAGE_VERSION);
@@ -3008,15 +3496,22 @@ gvc_mixer_new_pa_context (GvcMixerControl *self)
 }
 
 static void
-remove_all_streams (GvcMixerControl *control, GHashTable *hash_table)
+remove_all_items (GvcMixerControl *control,
+                  GHashTable *hash_table,
+                  void (*remove_item)(GvcMixerControl *control, guint index))
 {
         GHashTableIter iter;
         gpointer key, value;
 
         g_hash_table_iter_init (&iter, hash_table);
         while (g_hash_table_iter_next (&iter, &key, &value)) {
-                remove_stream (control, value);
-                g_hash_table_iter_remove (&iter);
+                if (remove_item) {
+                        remove_item (control, GPOINTER_TO_UINT (key));
+                        g_hash_table_remove (hash_table, key);
+                        g_hash_table_iter_init (&iter, hash_table);
+                } else {
+                        g_hash_table_iter_remove (&iter);
+                }
         }
 }
 
@@ -3024,25 +3519,28 @@ static gboolean
 idle_reconnect (gpointer data)
 {
         GvcMixerControl *control = GVC_MIXER_CONTROL (data);
-        GHashTableIter iter;
-        gpointer key, value;
 
         g_return_val_if_fail (control, FALSE);
+
+        g_debug ("Reconnect: clean up all objects");
+
+        remove_all_items (control, control->priv->sinks, remove_sink);
+        remove_all_items (control, control->priv->sources, remove_source);
+        remove_all_items (control, control->priv->sink_inputs, remove_sink_input);
+        remove_all_items (control, control->priv->source_outputs, remove_source_output);
+        remove_all_items (control, control->priv->cards, remove_card);
+        remove_all_items (control, control->priv->ui_inputs, NULL);
+        remove_all_items (control, control->priv->ui_outputs, NULL);
+        remove_all_items (control, control->priv->clients, remove_client);
+
+        g_debug ("Reconnect: make new connection");
 
         if (control->priv->pa_context) {
                 pa_context_unref (control->priv->pa_context);
                 control->priv->pa_context = NULL;
+                control->priv->server_protocol_version = 0;
                 gvc_mixer_new_pa_context (control);
         }
-
-        remove_all_streams (control, control->priv->sinks);
-        remove_all_streams (control, control->priv->sources);
-        remove_all_streams (control, control->priv->sink_inputs);
-        remove_all_streams (control, control->priv->source_outputs);
-
-        g_hash_table_iter_init (&iter, control->priv->clients);
-        while (g_hash_table_iter_next (&iter, &key, &value))
-                g_hash_table_iter_remove (&iter);
 
         gvc_mixer_control_open (control); /* cannot fail */
 
@@ -3185,6 +3683,7 @@ gvc_mixer_control_dispose (GObject *object)
                 control->priv->ui_inputs = NULL;
         }
 
+        free_priv_port_names (control);
         G_OBJECT_CLASS (gvc_mixer_control_parent_class)->dispose (object);
 }
 
@@ -3200,7 +3699,7 @@ gvc_mixer_control_set_property (GObject       *object,
         case PROP_NAME:
                 g_free (self->priv->name);
                 self->priv->name = g_value_dup_string (value);
-                g_object_notify (G_OBJECT (self), "name");
+                g_object_notify_by_pspec (G_OBJECT (self), obj_props[PROP_NAME]);
                 break;
         default:
                 G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -3256,126 +3755,125 @@ gvc_mixer_control_class_init (GvcMixerControlClass *klass)
         object_class->set_property = gvc_mixer_control_set_property;
         object_class->get_property = gvc_mixer_control_get_property;
 
-        g_object_class_install_property (object_class,
-                                         PROP_NAME,
-                                         g_param_spec_string ("name",
-                                                              "Name",
-                                                              "Name to display for this mixer control",
-                                                              NULL,
-                                                              G_PARAM_READWRITE|G_PARAM_CONSTRUCT_ONLY));
+        obj_props[PROP_NAME] = g_param_spec_string ("name",
+                                                    "Name",
+                                                    "Name to display for this mixer control",
+                                                    NULL,
+                                                    G_PARAM_READWRITE|G_PARAM_CONSTRUCT_ONLY|G_PARAM_STATIC_STRINGS);
+        g_object_class_install_properties (object_class, N_PROPS, obj_props);
 
         signals [STATE_CHANGED] =
                 g_signal_new ("state-changed",
                               G_TYPE_FROM_CLASS (klass),
                               G_SIGNAL_RUN_LAST,
                               G_STRUCT_OFFSET (GvcMixerControlClass, state_changed),
-                              NULL, NULL,
-                              g_cclosure_marshal_VOID__UINT,
+                              NULL, NULL, NULL,
                               G_TYPE_NONE, 1, G_TYPE_UINT);
         signals [STREAM_ADDED] =
                 g_signal_new ("stream-added",
                               G_TYPE_FROM_CLASS (klass),
                               G_SIGNAL_RUN_LAST,
                               G_STRUCT_OFFSET (GvcMixerControlClass, stream_added),
-                              NULL, NULL,
-                              g_cclosure_marshal_VOID__UINT,
+                              NULL, NULL, NULL,
                               G_TYPE_NONE, 1, G_TYPE_UINT);
         signals [STREAM_REMOVED] =
                 g_signal_new ("stream-removed",
                               G_TYPE_FROM_CLASS (klass),
                               G_SIGNAL_RUN_LAST,
                               G_STRUCT_OFFSET (GvcMixerControlClass, stream_removed),
-                              NULL, NULL,
-                              g_cclosure_marshal_VOID__UINT,
+                              NULL, NULL, NULL,
                               G_TYPE_NONE, 1, G_TYPE_UINT);
+        signals [STREAM_CHANGED] =
+                g_signal_new ("stream-changed",
+                              G_TYPE_FROM_CLASS (klass),
+                              G_SIGNAL_RUN_LAST,
+                              G_STRUCT_OFFSET (GvcMixerControlClass, stream_changed),
+                              NULL, NULL, NULL,
+                              G_TYPE_NONE, 1, G_TYPE_UINT);
+        signals [AUDIO_DEVICE_SELECTION_NEEDED] =
+                g_signal_new ("audio-device-selection-needed",
+                              G_TYPE_FROM_CLASS (klass),
+                              G_SIGNAL_RUN_LAST,
+                              0,
+                              NULL, NULL, NULL,
+                              G_TYPE_NONE, 3, G_TYPE_UINT, G_TYPE_BOOLEAN, G_TYPE_UINT);
         signals [CARD_ADDED] =
                 g_signal_new ("card-added",
                               G_TYPE_FROM_CLASS (klass),
                               G_SIGNAL_RUN_LAST,
                               G_STRUCT_OFFSET (GvcMixerControlClass, card_added),
-                              NULL, NULL,
-                              g_cclosure_marshal_VOID__UINT,
+                              NULL, NULL, NULL,
                               G_TYPE_NONE, 1, G_TYPE_UINT);
         signals [CARD_REMOVED] =
                 g_signal_new ("card-removed",
                               G_TYPE_FROM_CLASS (klass),
                               G_SIGNAL_RUN_LAST,
                               G_STRUCT_OFFSET (GvcMixerControlClass, card_removed),
-                              NULL, NULL,
-                              g_cclosure_marshal_VOID__UINT,
+                              NULL, NULL, NULL,
                               G_TYPE_NONE, 1, G_TYPE_UINT);
         signals [DEFAULT_SINK_CHANGED] =
                 g_signal_new ("default-sink-changed",
                               G_TYPE_FROM_CLASS (klass),
                               G_SIGNAL_RUN_LAST,
                               G_STRUCT_OFFSET (GvcMixerControlClass, default_sink_changed),
-                              NULL, NULL,
-                              g_cclosure_marshal_VOID__UINT,
+                              NULL, NULL, NULL,
                               G_TYPE_NONE, 1, G_TYPE_UINT);
         signals [DEFAULT_SOURCE_CHANGED] =
                 g_signal_new ("default-source-changed",
                               G_TYPE_FROM_CLASS (klass),
                               G_SIGNAL_RUN_LAST,
                               G_STRUCT_OFFSET (GvcMixerControlClass, default_source_changed),
-                              NULL, NULL,
-                              g_cclosure_marshal_VOID__UINT,
+                              NULL, NULL, NULL,
                               G_TYPE_NONE, 1, G_TYPE_UINT);
         signals [ACTIVE_OUTPUT_UPDATE] =
                 g_signal_new ("active-output-update",
                               G_TYPE_FROM_CLASS (klass),
                               G_SIGNAL_RUN_LAST,
                               G_STRUCT_OFFSET (GvcMixerControlClass, active_output_update),
-                              NULL, NULL,
-                              g_cclosure_marshal_VOID__UINT,
+                              NULL, NULL, NULL,
                               G_TYPE_NONE, 1, G_TYPE_UINT);
         signals [ACTIVE_INPUT_UPDATE] =
                 g_signal_new ("active-input-update",
                               G_TYPE_FROM_CLASS (klass),
                               G_SIGNAL_RUN_LAST,
                               G_STRUCT_OFFSET (GvcMixerControlClass, active_input_update),
-                              NULL, NULL,
-                              g_cclosure_marshal_VOID__UINT,
+                              NULL, NULL, NULL,
                               G_TYPE_NONE, 1, G_TYPE_UINT);
         signals [OUTPUT_ADDED] =
                 g_signal_new ("output-added",
                               G_TYPE_FROM_CLASS (klass),
                               G_SIGNAL_RUN_LAST,
                               G_STRUCT_OFFSET (GvcMixerControlClass, output_added),
-                              NULL, NULL,
-                              g_cclosure_marshal_VOID__UINT,
+                              NULL, NULL, NULL,
                               G_TYPE_NONE, 1, G_TYPE_UINT);
         signals [INPUT_ADDED] =
                 g_signal_new ("input-added",
                               G_TYPE_FROM_CLASS (klass),
                               G_SIGNAL_RUN_LAST,
                               G_STRUCT_OFFSET (GvcMixerControlClass, input_added),
-                              NULL, NULL,
-                              g_cclosure_marshal_VOID__UINT,
+                              NULL, NULL, NULL,
                               G_TYPE_NONE, 1, G_TYPE_UINT);
         signals [OUTPUT_REMOVED] =
                 g_signal_new ("output-removed",
                               G_TYPE_FROM_CLASS (klass),
                               G_SIGNAL_RUN_LAST,
                               G_STRUCT_OFFSET (GvcMixerControlClass, output_removed),
-                              NULL, NULL,
-                              g_cclosure_marshal_VOID__UINT,
+                              NULL, NULL, NULL,
                               G_TYPE_NONE, 1, G_TYPE_UINT);
         signals [INPUT_REMOVED] =
                 g_signal_new ("input-removed",
                               G_TYPE_FROM_CLASS (klass),
                               G_SIGNAL_RUN_LAST,
                               G_STRUCT_OFFSET (GvcMixerControlClass, input_removed),
-                              NULL, NULL,
-                              g_cclosure_marshal_VOID__UINT,
+                              NULL, NULL, NULL,
                               G_TYPE_NONE, 1, G_TYPE_UINT);
-        g_type_class_add_private (klass, sizeof (GvcMixerControlPrivate));
 }
 
 
 static void
 gvc_mixer_control_init (GvcMixerControl *control)
 {
-        control->priv = GVC_MIXER_CONTROL_GET_PRIVATE (control);
+        control->priv = gvc_mixer_control_get_instance_private (control);
 
         control->priv->pa_mainloop = pa_glib_mainloop_new (g_main_context_default ());
         g_assert (control->priv->pa_mainloop);
@@ -3393,6 +3891,10 @@ gvc_mixer_control_init (GvcMixerControl *control)
         control->priv->ui_inputs = g_hash_table_new_full (NULL, NULL, NULL, (GDestroyNotify)g_object_unref);
 
         control->priv->clients = g_hash_table_new_full (NULL, NULL, NULL, (GDestroyNotify)g_free);
+
+#ifdef HAVE_ALSA
+        control->priv->headset_card = -1;
+#endif /* HAVE_ALSA */
 
         control->priv->state = GVC_STATE_CLOSED;
 }
@@ -3426,11 +3928,13 @@ gvc_mixer_control_new (const char *name)
 gdouble
 gvc_mixer_control_get_vol_max_norm (GvcMixerControl *control)
 {
+	g_return_val_if_fail (GVC_IS_MIXER_CONTROL (control), 0);
 	return (gdouble) PA_VOLUME_NORM;
 }
 
 gdouble
 gvc_mixer_control_get_vol_max_amplified (GvcMixerControl *control)
 {
+	g_return_val_if_fail (GVC_IS_MIXER_CONTROL (control), 0);
 	return (gdouble) PA_VOLUME_UI_MAX;
 }
