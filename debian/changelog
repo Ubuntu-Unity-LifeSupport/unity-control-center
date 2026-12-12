@@ -1,3 +1,11 @@
+unity-control-center (15.04.0+23.04.20230220-0ubuntu13+unity4) resolute; urgency=medium
+
+  * sound panel: hold a reference to the input stream the level meter
+    monitors, so a card profile switch that removes the input no longer
+    crashes the open panel (UNITY-20261212-014).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sat, 12 Dec 2026 09:57:58 +0000
+
 unity-control-center (15.04.0+23.04.20230220-0ubuntu13+unity3) resolute; urgency=medium
 
   [ Aleksandr Gusarov ]
