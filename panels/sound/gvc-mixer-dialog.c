@@ -368,7 +368,7 @@ create_monitor_stream_for_source (GvcMixerDialog *dialog,
         } else {
                 g_object_set_data (G_OBJECT (stream), "has-monitor", GINT_TO_POINTER (TRUE));
                 g_object_set_data (G_OBJECT (dialog->priv->input_level_bar), "pa_stream", s);
-                g_object_set_data (G_OBJECT (dialog->priv->input_level_bar), "stream", stream);
+                g_object_set_data_full (G_OBJECT (dialog->priv->input_level_bar), "stream", g_object_ref (stream), g_object_unref);
         }
 }
 
