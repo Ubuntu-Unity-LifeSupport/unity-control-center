@@ -1,3 +1,14 @@
+unity-control-center (15.04.0+23.04.20230220-0ubuntu13+unity6) resolute; urgency=medium
+
+  * Appearance is ready sooner with a large wallpaper: the preview is no longer
+    rendered again from the whole picture each time the panel is drawn.
+    Patch by c4pp4 (UNITY-20261223-006).
+  * The overview of all settings shows which item is under the mouse or
+    selected, as the theme draws it (Ambiance draws nothing for the mouse).
+    Patch by c4pp4 (UNITY-20261223-006).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Mon, 28 Dec 2026 16:23:56 +0000
+
 unity-control-center (15.04.0+23.04.20230220-0ubuntu13+unity5) resolute; urgency=medium
 
   * sound panel: re-sync the bundled libgnome-volume-control with upstream
