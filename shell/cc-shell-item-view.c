@@ -211,8 +211,19 @@ cc_shell_item_view_init (CcShellItemView *self)
   g_signal_connect (self, "button-release-event",
                     G_CALLBACK (iconview_button_release_event_cb), self);
 
-  GdkRGBA rgba = {0, 0, 0, 0};
-  gtk_widget_override_background_color (self, GTK_STATE_FLAG_NORMAL, &rgba);
+  /* Make the background transparent, but leave the hovered and
+   * selected items (.cell) to the theme */
+  GtkCssProvider *provider = gtk_css_provider_new ();
+  gtk_css_provider_load_from_data (provider,
+                                   "iconview:not(.cell),\n"
+                                   "iconview.cell:not(:selected):not(:hover) {\n"
+                                   "  background-color: transparent;\n"
+                                   "  background-image: none;\n"
+                                   "}", -1, NULL);
+  gtk_style_context_add_provider (gtk_widget_get_style_context (GTK_WIDGET (self)),
+                                  GTK_STYLE_PROVIDER (provider),
+                                  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  g_object_unref (provider);
 }
 
 GtkWidget *
