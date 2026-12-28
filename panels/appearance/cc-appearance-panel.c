@@ -94,6 +94,8 @@ struct _CcAppearancePanelPrivate
 
   GdkPixbuf *display_base;
   GdkPixbuf *display_overlay;
+
+  GdkPixbuf *preview_pixbuf;
 };
 
 enum
@@ -302,6 +304,8 @@ cc_appearance_panel_finalize (GObject *object)
       g_object_unref (priv->current_background);
       priv->current_background = NULL;
     }
+
+  g_clear_object (&priv->preview_pixbuf);
     
   g_source_remove_by_user_data (object);
 
@@ -661,6 +665,9 @@ update_preview (CcAppearancePanelPrivate *priv,
 {
   gchar *markup;
   gboolean changes_with_time;
+
+  /* The background or its settings may have changed */
+  g_clear_object (&priv->preview_pixbuf);
 
   if (item && priv->current_background)
     {
@@ -1048,7 +1055,11 @@ preview_draw_cb (GtkWidget         *widget,
 
   gtk_widget_get_allocation (widget, &allocation);
 
-  if (priv->current_background)
+  if (!priv->display_base)
+    return FALSE;
+
+  if (priv->current_background &&
+      cc_appearance_item_changes_with_time (priv->current_background))
     {
       GIcon *icon;
       icon = cc_appearance_item_get_frame_thumbnail (priv->current_background,
@@ -1058,9 +1069,20 @@ preview_draw_cb (GtkWidget         *widget,
                                                      -2, TRUE);
       pixbuf = GDK_PIXBUF (icon);
     }
-
-  if (!priv->display_base)
-    return FALSE;
+  else if (priv->current_background)
+    {
+      /* Render a background that does not change with time only once. It
+       * decodes the whole image, and the preview is drawn again and again,
+       * for example while the list of wallpapers loads */
+      if (priv->preview_pixbuf == NULL)
+        priv->preview_pixbuf = GDK_PIXBUF (cc_appearance_item_get_frame_thumbnail (priv->current_background,
+                                                                                   priv->thumb_factory,
+                                                                                   preview_width,
+                                                                                   preview_height,
+                                                                                   -2, TRUE));
+      if (priv->preview_pixbuf)
+        pixbuf = g_object_ref (priv->preview_pixbuf);
+    }
 
 
   preview = gdk_pixbuf_copy (priv->display_base);
