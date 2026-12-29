@@ -5391,8 +5391,8 @@ msgstr "Центр управления"
 #~ msgid "This will not remove the account on the server."
 #~ msgstr "Это не приведёт к удалению учётной записи на сервере."
 
-#~ msgid "_Remove"
-#~ msgstr "_Удалить"
+msgid "_Remove"
+msgstr "_Удалить"
 
 #~| msgid "Other Accounts"
 #~ msgid "Online Accounts"
@@ -5495,3 +5495,126 @@ msgstr "Центр управления"
 
 #~ msgid "Install languages…"
 #~ msgstr "Добавить языки..."
+
+#, c-format
+msgid "%d part of the desktop is not listed here."
+msgid_plural "%d parts of the desktop are not listed here."
+msgstr[0] "Здесь не показана %d часть рабочего стола."
+msgstr[1] "Здесь не показаны %d части рабочего стола."
+msgstr[2] "Здесь не показаны %d частей рабочего стола."
+
+msgid "A backslash can't be used here. Put the command into a script and add the script."
+msgstr "Обратную косую черту здесь использовать нельзя. Запишите команду в скрипт и добавьте скрипт."
+
+msgid "A quotation mark is not closed."
+msgstr "Кавычка не закрыта."
+
+msgid "Add"
+msgstr "Добавить"
+
+msgid "Add a Startup Application"
+msgstr "Добавить в автозапуск"
+
+msgid "Can't be read"
+msgstr "Не читается"
+
+msgid "Can't be started"
+msgstr "Не может быть запущено"
+
+msgid "Changes take effect at the next login, in every desktop you use."
+msgstr "Изменения вступят в силу при следующем входе, во всех средах рабочего стола."
+
+msgid "Choose what starts when you log in"
+msgstr "Что запускается при входе в систему"
+
+msgid "Edit"
+msgstr "Изменить"
+
+msgid "Installed Programs"
+msgstr "Установленные программы"
+
+msgid "No startup applications"
+msgstr "Нет приложений в автозапуске"
+
+msgid "Not for this desktop"
+msgstr "Не для этого рабочего стола"
+
+msgid "Not installed"
+msgstr "Не установлено"
+
+msgid "Other Command"
+msgstr "Другая команда"
+
+msgid "Part of the desktop"
+msgstr "Часть рабочего стола"
+
+msgid "Remembers used files for the Dash; nothing is recorded while this is off"
+msgstr "Запоминает открытые файлы для Dash; если выключено, ничего не записывается"
+
+msgid "Remove"
+msgstr "Удалить"
+
+#, c-format
+msgid "Remove \"%s\"?"
+msgstr "Удалить «%s»?"
+
+msgid "Shows notices about updates, also security updates"
+msgstr "Сообщает об обновлениях, в том числе безопасности"
+
+msgid "Startup Applications"
+msgstr "Автозапуск"
+
+msgid "Startup Entry"
+msgstr "Запись автозапуска"
+
+msgid "Startup;Autostart;Login;Session;Programs;Applications;"
+msgstr "Автозапуск;Вход;Сеанс;Программы;Приложения;"
+
+msgid "The command must be a single line. Put it into a script and add the script."
+msgstr "Команда должна быть одной строкой. Запишите её в скрипт и добавьте скрипт."
+
+msgid "The entry can't be moved to the trash. Delete it for good?"
+msgstr "Запись не удаётся переместить в корзину. Удалить её насовсем?"
+
+msgid "The system has an entry of the same name. It will start again at the next login."
+msgstr "В системе есть запись с тем же именем. Она снова начнёт запускаться со следующего входа."
+
+msgid "There is no command."
+msgstr "Команда не указана."
+
+msgid "There is no free file name for this entry."
+msgstr "Для этой записи нет свободного имени файла."
+
+#, c-format
+msgid "There is no program \"%s\"."
+msgstr "Нет программы «%s»."
+
+msgid "This could not be changed."
+msgstr "Изменить не удалось."
+
+msgid "This could not be removed."
+msgstr "Удалить не удалось."
+
+msgid "This could not be saved."
+msgstr "Сохранить не удалось."
+
+msgid "This file is not a startup entry."
+msgstr "Этот файл не является записью автозапуска."
+
+msgid "This is a shell command. It will be run with sh."
+msgstr "Это команда оболочки. Она будет запущена через sh."
+
+msgid "This startup entry is no longer there."
+msgstr "Этой записи автозапуска больше нет."
+
+msgid "_Delete"
+msgstr "_Удалить"
+
+msgid "_Save"
+msgstr "_Сохранить"
+
+msgid "Co_mmand:"
+msgstr "_Команда:"
+
+msgid "The name of the program can't have a percent sign here. Put the command into a script and add the script."
+msgstr "В имени программы здесь не может быть знака процента. Запишите команду в скрипт и добавьте скрипт."

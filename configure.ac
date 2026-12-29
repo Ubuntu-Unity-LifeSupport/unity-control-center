@@ -166,6 +166,7 @@ PKG_CHECK_MODULES(REGION_PANEL, $COMMON_MODULES
                   x11)
 PKG_CHECK_MODULES(REMOTE_LOGIN_HELPER, glib-2.0 >= $GLIB_REQUIRED_VERSION gio-2.0)
 PKG_CHECK_MODULES(SCREEN_PANEL, $COMMON_MODULES)
+PKG_CHECK_MODULES(STARTUP_PANEL, $COMMON_MODULES gio-unix-2.0)
 PKG_CHECK_MODULES(SHARING_PANEL, $COMMON_MODULES)
 PKG_CHECK_MODULES(SOUND_PANEL, $COMMON_MODULES libxml-2.0
                   libcanberra-gtk3 >= $CANBERRA_REQUIRED_VERSION
@@ -498,6 +499,8 @@ panels/sound/data/icons/scalable/Makefile
 panels/sound/data/icons/scalable/devices/Makefile
 panels/screen/Makefile
 panels/screen/unity-screen-panel.desktop.in
+panels/startup/Makefile
+panels/startup/unity-startup-panel.desktop.in
 panels/sharing/Makefile
 panels/sharing/unity-sharing-panel.desktop.in
 panels/info/Makefile

@@ -209,6 +209,14 @@
                         </varlistentry>
 
                         <varlistentry>
+                                <term><option>startup</option></term>
+
+                                <listitem><para>The startup panel shows the
+                                programs that start when you log in.
+                                </para></listitem>
+                        </varlistentry>
+
+                        <varlistentry>
                                 <term><option>sound</option></term>
 
                                 <listitem><para>The sound panel shows

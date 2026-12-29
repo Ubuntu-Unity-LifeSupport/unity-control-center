@@ -1,0 +1,13 @@
+[Desktop Entry]
+_Name=Startup Applications
+_Comment=Choose what starts when you log in
+Exec=unity-control-center startup
+Icon=session-properties
+Terminal=false
+Type=Application
+StartupNotify=true
+Categories=GNOME;GTK;Settings;DesktopSettings;X-Unity-Settings-Panel;X-GNOME-PersonalSettings
+OnlyShowIn=Unity;Unity7;
+X-Unity-Settings-Panel=startup
+# Translators: those are keywords for the startup applications control-center panel
+_Keywords=Startup;Autostart;Login;Session;Programs;Applications;

@@ -89,6 +89,9 @@ panels/region/gnome-region-panel-system.c
 panels/region/gtkentryaccel.c
 panels/screen/unity-screen-panel.desktop.in.in
 [type: gettext/glade]panels/screen/screen.ui
+panels/startup/cc-startup-panel.c
+panels/startup/startup-entries.c
+panels/startup/unity-startup-panel.desktop.in.in
 panels/online-accounts/cc-online-accounts-panel.c
 panels/online-accounts/unity-online-accounts-panel.desktop.in.in
 [type: gettext/glade]panels/online-accounts/online-accounts.ui

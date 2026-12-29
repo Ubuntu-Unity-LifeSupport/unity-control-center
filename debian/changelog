@@ -1,3 +1,13 @@
+unity-control-center (15.04.0+23.04.20230220-0ubuntu13+unity7) resolute; urgency=medium
+
+  * New page "Startup Applications" in System Settings: what starts when you
+    log in. Switch entries off and on, add an installed program or a
+    command, edit and remove your own. Parts of the desktop are not listed
+    while they are on (UNITY-20261223-012).
+  * debian/rules: run the unit tests of the new page at build time.
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Tue, 29 Dec 2026 22:52:13 +0000
+
 unity-control-center (15.04.0+23.04.20230220-0ubuntu13+unity6) resolute; urgency=medium
 
   * Appearance is ready sooner with a large wallpaper: the preview is no longer

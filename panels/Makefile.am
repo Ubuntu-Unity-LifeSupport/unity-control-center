@@ -3,6 +3,7 @@ SUBDIRS= \
 	common \
 	datetime \
 	screen \
+	startup \
 	power \
 	color \
 	display \

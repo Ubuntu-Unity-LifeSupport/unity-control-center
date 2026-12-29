@@ -5358,8 +5358,8 @@ msgstr "Центр керування"
 #~ msgid "This will not remove the account on the server."
 #~ msgstr "Облікового запису не буде вилучено із сервера."
 
-#~ msgid "_Remove"
-#~ msgstr "_Вилучити"
+msgid "_Remove"
+msgstr "_Вилучити"
 
 #~ msgid "Online Accounts"
 #~ msgstr "Мережеві облікові записи"
@@ -5459,3 +5459,126 @@ msgstr "Центр керування"
 
 #~ msgid "Install languages…"
 #~ msgstr "Встановити мову…"
+
+#, c-format
+msgid "%d part of the desktop is not listed here."
+msgid_plural "%d parts of the desktop are not listed here."
+msgstr[0] "Тут не показано %d частину робочого столу."
+msgstr[1] "Тут не показано %d частини робочого столу."
+msgstr[2] "Тут не показано %d частин робочого столу."
+
+msgid "A backslash can't be used here. Put the command into a script and add the script."
+msgstr "Зворотну скісну риску тут використати не можна. Запишіть команду в скрипт і додайте скрипт."
+
+msgid "A quotation mark is not closed."
+msgstr "Лапки не закрито."
+
+msgid "Add"
+msgstr "Додати"
+
+msgid "Add a Startup Application"
+msgstr "Додати до автозапуску"
+
+msgid "Can't be read"
+msgstr "Не читається"
+
+msgid "Can't be started"
+msgstr "Не може бути запущено"
+
+msgid "Changes take effect at the next login, in every desktop you use."
+msgstr "Зміни наберуть чинності під час наступного входу, у всіх середовищах робочого столу."
+
+msgid "Choose what starts when you log in"
+msgstr "Що запускається під час входу до системи"
+
+msgid "Edit"
+msgstr "Змінити"
+
+msgid "Installed Programs"
+msgstr "Встановлені програми"
+
+msgid "No startup applications"
+msgstr "Немає програм в автозапуску"
+
+msgid "Not for this desktop"
+msgstr "Не для цього робочого столу"
+
+msgid "Not installed"
+msgstr "Не встановлено"
+
+msgid "Other Command"
+msgstr "Інша команда"
+
+msgid "Part of the desktop"
+msgstr "Частина робочого столу"
+
+msgid "Remembers used files for the Dash; nothing is recorded while this is off"
+msgstr "Запам'ятовує відкриті файли для Dash; якщо вимкнено, нічого не записується"
+
+msgid "Remove"
+msgstr "Вилучити"
+
+#, c-format
+msgid "Remove \"%s\"?"
+msgstr "Вилучити «%s»?"
+
+msgid "Shows notices about updates, also security updates"
+msgstr "Повідомляє про оновлення, зокрема й безпеки"
+
+msgid "Startup Applications"
+msgstr "Автозапуск"
+
+msgid "Startup Entry"
+msgstr "Запис автозапуску"
+
+msgid "Startup;Autostart;Login;Session;Programs;Applications;"
+msgstr "Автозапуск;Вхід;Сеанс;Програми;Застосунки;"
+
+msgid "The command must be a single line. Put it into a script and add the script."
+msgstr "Команда має бути одним рядком. Запишіть її в скрипт і додайте скрипт."
+
+msgid "The entry can't be moved to the trash. Delete it for good?"
+msgstr "Запис не вдається перемістити до смітника. Вилучити його назавжди?"
+
+msgid "The system has an entry of the same name. It will start again at the next login."
+msgstr "У системі є запис із такою самою назвою. Він знову почне запускатися з наступного входу."
+
+msgid "There is no command."
+msgstr "Команду не вказано."
+
+msgid "There is no free file name for this entry."
+msgstr "Для цього запису немає вільного імені файлу."
+
+#, c-format
+msgid "There is no program \"%s\"."
+msgstr "Немає програми «%s»."
+
+msgid "This could not be changed."
+msgstr "Змінити не вдалося."
+
+msgid "This could not be removed."
+msgstr "Вилучити не вдалося."
+
+msgid "This could not be saved."
+msgstr "Зберегти не вдалося."
+
+msgid "This file is not a startup entry."
+msgstr "Цей файл не є записом автозапуску."
+
+msgid "This is a shell command. It will be run with sh."
+msgstr "Це команда оболонки. Її буде запущено через sh."
+
+msgid "This startup entry is no longer there."
+msgstr "Цього запису автозапуску вже немає."
+
+msgid "_Delete"
+msgstr "_Вилучити"
+
+msgid "_Save"
+msgstr "_Зберегти"
+
+msgid "Co_mmand:"
+msgstr "_Команда:"
+
+msgid "The name of the program can't have a percent sign here. Put the command into a script and add the script."
+msgstr "У назві програми тут не може бути знака відсотка. Запишіть команду в скрипт і додайте скрипт."

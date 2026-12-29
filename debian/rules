@@ -30,3 +30,6 @@ override_dh_missing:
 # FIXME
 override_dh_auto_test:
 	dh_auto_test || true
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	$(MAKE) -C panels/startup check VERBOSE=1
+endif
