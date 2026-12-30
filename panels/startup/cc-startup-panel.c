@@ -33,6 +33,8 @@ struct _CcStartupPanelPrivate
   GFileMonitor *monitor;
   GHashTable   *seen;   /* protected entries that were listed since the page was opened */
   guint         reload_id;
+  gchar        *shown;  /* file of the entry to bring into view */
+  guint         show_id;
   GList        *dialogs; /* open ones, the uppermost first */
 
   GtkWidget    *list;
@@ -452,6 +454,36 @@ reload (CcStartupPanel *self)
 }
 
 static gboolean
+on_show_timer (gpointer data)
+{
+  CcStartupPanelPrivate *priv = CC_STARTUP_PANEL (data)->priv;
+  GtkListBoxRow         *row = find_row (GTK_LIST_BOX (priv->list), priv->shown);
+  gint                   y;
+
+  priv->show_id = 0;
+  if (row && gtk_widget_translate_coordinates (GTK_WIDGET (row), priv->list, 0, 0, NULL, &y))
+    gtk_adjustment_clamp_page (gtk_list_box_get_adjustment (GTK_LIST_BOX (priv->list)),
+                               y, y + gtk_widget_get_allocated_height (GTK_WIDGET (row)));
+  return G_SOURCE_REMOVE;
+}
+
+/* a new row gets its place a moment later */
+static void
+show_entry (CcStartupPanel *self,
+            const gchar    *file)
+{
+  CcStartupPanelPrivate *priv = self->priv;
+
+  if (!is_open (self))
+    return;
+
+  g_free (priv->shown);
+  priv->shown = g_strdup (file);
+  if (!priv->show_id)
+    priv->show_id = g_timeout_add (100, on_show_timer, self);
+}
+
+static gboolean
 on_reload_timer (gpointer data)
 {
   CcStartupPanel *self = data;
@@ -712,6 +744,7 @@ run_dialog (CcStartupPanel *self,
   AddDialog  add = { self, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
   GtkWidget *content, *grid, *box, *scrolled, *switcher;
   gchar     *name = NULL;
+  gboolean   saved = FALSE;
 
   g_object_ref (self);
   add.dialog = gtk_dialog_new_with_buttons (entry ? _("Startup Entry") : _("Add a Startup Application"),
@@ -795,16 +828,17 @@ run_dialog (CcStartupPanel *self,
                             g_strcmp0 (name, add.old_name) ? name : NULL,
                             g_strcmp0 (command, add.command) ? command : NULL, &error);
       else if (is_command_page (&add))
-        g_free (startup_add_command (self->priv->dirs, name, command, &error));
+        add.file = startup_add_command (self->priv->dirs, name, command, &error);
       else
         {
           GtkListBoxRow *row = gtk_list_box_get_selected_row (GTK_LIST_BOX (add.programs));
 
           if (!row)
             continue;
-          g_free (startup_add_program (self->priv->dirs, g_object_get_data (G_OBJECT (row), "path"), &error));
+          add.file = startup_add_program (self->priv->dirs, g_object_get_data (G_OBJECT (row), "path"), &error);
         }
-      if (!error)
+      saved = !error;
+      if (saved)
         break;
       show_error (self, GTK_WINDOW (add.dialog), _("This could not be saved."), error);
       if (!is_open (self))
@@ -813,11 +847,13 @@ run_dialog (CcStartupPanel *self,
 
   gtk_widget_destroy (add.dialog);
   g_object_unref (add.dialog);
+  reload (self);
+  if (saved)
+    show_entry (self, add.file);
   g_free (add.file);
   g_free (add.old_name);
   g_free (add.command);
   g_free (name);
-  reload (self);
   g_object_unref (self);
 }
 
@@ -875,6 +911,9 @@ cc_startup_panel_dispose (GObject *object)
   if (priv->reload_id)
     g_source_remove (priv->reload_id);
   priv->reload_id = 0;
+  if (priv->show_id)
+    g_source_remove (priv->show_id);
+  priv->show_id = 0;
   if (priv->monitor)
     g_signal_handlers_disconnect_by_data (priv->monitor, object);
   g_clear_object (&priv->monitor);
@@ -897,6 +936,7 @@ cc_startup_panel_finalize (GObject *object)
   if (priv->entries)
     g_ptr_array_unref (priv->entries);
   g_hash_table_destroy (priv->seen);
+  g_free (priv->shown);
   startup_dirs_free (priv->dirs);
 
   G_OBJECT_CLASS (cc_startup_panel_parent_class)->finalize (object);
