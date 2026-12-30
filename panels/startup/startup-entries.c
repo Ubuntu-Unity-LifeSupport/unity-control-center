@@ -677,7 +677,7 @@ double_percent (const gchar *text,
   return g_string_free (result, FALSE);
 }
 
-/* At a login the field codes stand for nothing. */
+/* At a login the field codes stand for nothing, also in quotation marks. */
 static gchar *
 drop_codes (const gchar *text)
 {
@@ -687,6 +687,10 @@ drop_codes (const gchar *text)
   for (p = text; *p; p++)
     if (is_code (text, p))
       p++;
+    else if ((*p == '"' || *p == '\'') && (p == text || g_ascii_isspace (p[-1]))
+             && p[1] == '%' && p[2] && strchr ("fFuUick", p[2])
+             && p[3] == *p && (!p[4] || g_ascii_isspace (p[4])))
+      p += 3;
     else
       g_string_append_c (result, *p);
 

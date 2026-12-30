@@ -546,6 +546,17 @@ test_add (Fixture      *f,
   g_assert_cmpstr (text, ==, HEAD "Name=Codes\nExec=sh -c 'true $(date +%%F_%%H%%k)'\nX-systemd-skip=true\n");
   g_free (text);
 
+  /* a field code in quotation marks is one too */
+  put (f->dirs.person, "codes.desktop", HEAD "Name=Codes\nExec=true \"%u\"\n");
+  g_assert_true (startup_entry_edit (&f->dirs, "codes.desktop", NULL, "true -a \"%u\" \"%F0\"", &error));
+  text = get (f->dirs.person, "codes.desktop");
+  g_assert_nonnull (strstr (text, "true -a %u %%F0\n"));
+  g_free (text);
+  g_assert_true (startup_entry_edit (&f->dirs, "codes.desktop", NULL, "true \"%F0\" \"%u\" x\"%u\" '%k' | cat '%U'", &error));
+  text = get (f->dirs.person, "codes.desktop");
+  g_assert_nonnull (strstr (text, "Exec=sh -c 'true \"%%F0\"  x\"%%u\"  | cat'\n"));
+  g_free (text);
+
   /* "$" and "`" are not for systemd */
   g_assert_true (startup_entry_edit (&f->dirs, "codes.desktop", NULL, "true | cat", &error));
   text = get (f->dirs.person, "codes.desktop");
