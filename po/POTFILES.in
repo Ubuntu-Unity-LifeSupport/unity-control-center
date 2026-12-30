@@ -142,6 +142,7 @@ panels/wacom/gsd-wacom-device.c
 shell/appdata/unity-control-center.appdata.xml.in
 shell/cc-shell-nav-bar.c
 shell/control-center.c
+shell/gnome-control-center.c
 shell/unity-control-center.desktop.in.in
 shell/unitycc.directory.in
 [type: gettext/glade]shell/shell.ui

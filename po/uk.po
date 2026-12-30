@@ -5582,3 +5582,12 @@ msgstr "_Команда:"
 
 msgid "The name of the program can't have a percent sign here. Put the command into a script and add the script."
 msgstr "У назві програми тут не може бути знака відсотка. Запишіть команду в скрипт і додайте скрипт."
+
+msgid "Personal"
+msgstr "Особисті"
+
+msgid "Hardware"
+msgstr "Обладнання"
+
+msgid "Sha­ring"
+msgstr "Спільний доступ"

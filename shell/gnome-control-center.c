@@ -981,6 +981,9 @@ maybe_add_category_view (GnomeControlCenter *shell,
   g_hash_table_insert (shell->priv->category_views, g_strdup (name), categoryview);
 }
 
+/* The groups of unitycc.menu: gnome-menus names them, but has no translation. */
+G_GNUC_UNUSED static const gchar *group_names[] = { N_("Personal"), N_("Hardware"), N_("System") };
+
 static void
 reload_menu (GnomeControlCenter *shell)
 {
@@ -1012,6 +1015,8 @@ reload_menu (GnomeControlCenter *shell)
 
           subdir = gmenu_tree_iter_get_directory (iter);
           dir_name = gmenu_tree_directory_get_name (subdir);
+          if (dir_name && *dir_name)
+            dir_name = _(dir_name);
 
           maybe_add_category_view (shell, dir_name);
 
