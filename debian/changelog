@@ -1,3 +1,14 @@
+unity-control-center (15.04.0+23.04.20230220-0ubuntu13+unity8) resolute; urgency=medium
+
+  * The headings of the overview and the name of the page "Sharing" are
+    translated: Russian and Ukrainian, "System" in all languages that have
+    the word (UNITY-20261229-014).
+  * Startup Applications: an entry that was added or changed is brought into
+    view; "%u" in quotation marks is no longer handed to a shell command as
+    text (UNITY-20261229-014).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Wed, 30 Dec 2026 05:13:50 +0000
+
 unity-control-center (15.04.0+23.04.20230220-0ubuntu13+unity7) resolute; urgency=medium
 
   * New page "Startup Applications" in System Settings: what starts when you
