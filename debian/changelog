@@ -1,3 +1,13 @@
+unity-control-center (15.04.0+23.04.20230220-0ubuntu13+unity9) resolute; urgency=medium
+
+  * The page "Security & Privacy" has a translated name and description:
+    Russian and Ukrainian. The texts inside the page stay English, they
+    belong to activity-log-manager (UNITY-20260927-017).
+  * Russian and Ukrainian: the description of the page "Sharing", and the
+    word "Appearance" (UNITY-20260927-017).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sat, 02 Jan 2027 03:43:44 +0000
+
 unity-control-center (15.04.0+23.04.20230220-0ubuntu13+unity8) resolute; urgency=medium
 
   * The headings of the overview and the name of the page "Sharing" are
