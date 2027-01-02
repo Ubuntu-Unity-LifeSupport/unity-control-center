@@ -140,6 +140,7 @@ panels/wacom/unity-wacom-panel.desktop.in.in
 panels/wacom/gsd-wacom-device.c
 [type: gettext/glade]panels/wacom/wacom-stylus-page.ui
 shell/appdata/unity-control-center.appdata.xml.in
+shell/cc-shell-model.c
 shell/cc-shell-nav-bar.c
 shell/control-center.c
 shell/gnome-control-center.c

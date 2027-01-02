@@ -20,6 +20,7 @@
  */
 
 #include "cc-shell-model.h"
+#include <glib/gi18n.h>
 #include <string.h>
 
 #define GNOME_SETTINGS_PANEL_ID_KEY "X-Unity-Settings-Panel"
@@ -153,6 +154,9 @@ desktop_entry_has_panel_category (GKeyFile *key_file)
 
 }
 
+/* The page of activity-log-manager, which comes without any translation. */
+G_GNUC_UNUSED static const gchar *page_texts[] = { N_("Security & Privacy"), N_("Privacy and Activity Manager") };
+
 void
 cc_shell_model_add_item (CcShellModel   *model,
                          const gchar    *category_name,
@@ -167,6 +171,12 @@ cc_shell_model_add_item (CcShellModel   *model,
   GdkPixbuf *pixbuf = NULL;
   GKeyFile *key_file;
   gchar **keywords;
+
+  /* These are in the person's language already if the page has a translation */
+  if (name && *name)
+    name = _(name);
+  if (comment && *comment)
+    comment = _(comment);
 
   /* load the .desktop file since gnome-menus doesn't have a way to read
    * custom properties from desktop files */

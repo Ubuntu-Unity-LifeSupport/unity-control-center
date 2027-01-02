@@ -215,9 +215,8 @@ msgid "Flickr"
 msgstr "Flickr"
 
 #: ../panels/appearance/unity-appearance-panel.desktop.in.in.h:1
-#, fuzzy
 msgid "Appearance"
-msgstr "Франція"
+msgstr "Вигляд"
 
 #: ../panels/appearance/unity-appearance-panel.desktop.in.in.h:2
 #, fuzzy
@@ -5591,3 +5590,12 @@ msgstr "Обладнання"
 
 msgid "Sha­ring"
 msgstr "Спільний доступ"
+
+msgid "Security & Privacy"
+msgstr "Безпека і конфіденційність"
+
+msgid "Privacy and Activity Manager"
+msgstr "Керування конфіденційністю та журналом дій"
+
+msgid "Control what you want to share with others"
+msgstr "Керування тим, чим ви хочете ділитися з іншими"
