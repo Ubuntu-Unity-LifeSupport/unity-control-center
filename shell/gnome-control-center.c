@@ -56,6 +56,10 @@ G_DEFINE_TYPE (GnomeControlCenter, gnome_control_center, CC_TYPE_SHELL)
 
 #define MIN_ICON_VIEW_HEIGHT 300
 
+/* Room on the screen for the panel, the title bar, the toolbar, and the gap
+ * that compiz leaves below the panel */
+#define HEIGHT_AROUND_ICON_VIEW 150
+
 typedef enum {
 	SMALL_SCREEN_UNSET,
 	SMALL_SCREEN_TRUE,
@@ -1112,6 +1116,24 @@ home_button_clicked_cb (GtkButton *button,
   shell_show_overview_page (shell);
 }
 
+/* Of the lowest monitor, not of the one the window is on: the height would
+ * otherwise change with the place and the place with the height */
+static int
+get_max_icon_view_height (GtkWidget *window)
+{
+  GdkScreen *screen = gtk_widget_get_screen (window);
+  GdkRectangle rect;
+  int i, height = G_MAXINT;
+
+  for (i = 0; i < gdk_screen_get_n_monitors (screen); i++)
+    {
+      gdk_screen_get_monitor_geometry (screen, i, &rect);
+      height = MIN (height, rect.height - HEIGHT_AROUND_ICON_VIEW);
+    }
+
+  return MAX (height, MIN_ICON_VIEW_HEIGHT);
+}
+
 static void
 notebook_page_notify_cb (GtkNotebook              *notebook,
 			 GParamSpec               *spec,
@@ -1129,6 +1151,7 @@ notebook_page_notify_cb (GtkNotebook              *notebook,
 
       gtk_widget_get_preferred_height_for_width (GTK_WIDGET (priv->main_vbox),
                                                  FIXED_WIDTH, NULL, &nat_height);
+      nat_height = MIN (nat_height, get_max_icon_view_height (priv->window));
       gtk_scrolled_window_set_min_content_height (GTK_SCROLLED_WINDOW (priv->scrolled_window),
                                                   priv->small_screen == SMALL_SCREEN_TRUE ? SMALL_SCREEN_FIXED_HEIGHT : nat_height);
     }
