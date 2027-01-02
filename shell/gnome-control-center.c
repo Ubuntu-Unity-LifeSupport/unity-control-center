@@ -644,6 +644,7 @@ model_filter_func (GtkTreeModel              *model,
 {
   gchar *name, *description;
   gchar *needle, *haystack;
+  gchar **parts;
   gboolean result;
   gchar **keywords;
 
@@ -662,6 +663,12 @@ model_filter_func (GtkTreeModel              *model,
     }
 
   needle = g_utf8_casefold (priv->filter_string, -1);
+
+  /* Soft hyphens only say where a long name may be broken */
+  parts = g_strsplit (name, "\302\255", -1);
+  g_free (name);
+  name = g_strjoinv (NULL, parts);
+  g_strfreev (parts);
   haystack = g_utf8_casefold (name, -1);
 
   result = (strstr (haystack, needle) != NULL);

@@ -5628,7 +5628,7 @@ msgid "Sha­ring"
 msgstr "Общий доступ"
 
 msgid "Security & Privacy"
-msgstr "Безопасность и конфиденциальность"
+msgstr "Безопасность и конфиден­циальность"
 
 msgid "Privacy and Activity Manager"
 msgstr "Управление конфиденциальностью и журналом действий"

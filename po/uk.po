@@ -5592,7 +5592,7 @@ msgid "Sha­ring"
 msgstr "Спільний доступ"
 
 msgid "Security & Privacy"
-msgstr "Безпека і конфіденційність"
+msgstr "Безпека і конфіден­ційність"
 
 msgid "Privacy and Activity Manager"
 msgstr "Керування конфіденційністю та журналом дій"
